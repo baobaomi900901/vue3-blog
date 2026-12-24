@@ -1,0 +1,44 @@
+name: Request portfolio deployment
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-portfolio
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'baobaomi900901/vue3-blog' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Only the publishing repository is checked out in this job. No build code runs with the key.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: baobaomi900901/baobaomi900901.github.io
+          ref: main
+          ssh-key: ${{ secrets.PAGES_DEPLOY_KEY }}
+          persist-credentials: true
+          sparse-checkout: .github
+      - name: Request the latest main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          printf '%s\n' "$revision" > .github/blog-revision
+          git add -- .github/blog-revision
+          if git diff --cached --quiet; then
+            echo "Already requested $revision"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Publish vue3-blog at $revision"
+          git push origin HEAD:main

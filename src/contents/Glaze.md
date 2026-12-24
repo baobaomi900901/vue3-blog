@@ -19,7 +19,7 @@ Glaze Studio 是一家加拿大的定制镜面玻璃制造商。本次官网升�
 
 甲方是我的前上司是加拿大华人，目前在加拿大工作，他的公司接到了这个项目，然后他把这个项目分配给我，我负责设计与部分前端样式与动画开发。
 
-查看部分 <a href="https://www.mobytang.com/WebDemo/private-project/glazeSTD/index.html" target="_blank"> Glaze.Demo 🔍</a>
+查看部分 <a href="/WebDemo/private-project/glazeSTD/index.html" target="_blank"> Glaze.Demo 🔍</a>
 
 <br>
 <br>
@@ -82,7 +82,7 @@ Glaze Studio 是一家加拿大的定制镜面玻璃制造商。本次官网升�
         <span class="text-sm text-gray-500 mt-4"> 现实世界 </span>
     </div>
     <div class="flex flex-col  items-center">
-        <video class="shadow-gray-300 shadow-lg" style="height:100%" src="https://www.mobytang.com/WebDemo/preview-image/glaze-preview.mp4" controls></video>
+        <video class="shadow-gray-300 shadow-lg" style="height:100%" src="/WebDemo/preview-image/glaze-preview.mp4" controls></video>
         <span class="text-sm text-gray-500 mt-4"> 界面设计(.mp4) </span>
     </div>
 </div>
@@ -132,7 +132,7 @@ Glaze Studio 是一家加拿大的定制镜面玻璃制造商。本次官网升�
 <br>
 <br>
 
-更多设计细节请查看 <a href="https://www.mobytang.com/WebDemo/private-project/glazeSTD/index.html" target="_blank"> Glaze.Demo 🔍</a>。
+更多设计细节请查看 <a href="/WebDemo/private-project/glazeSTD/index.html" target="_blank"> Glaze.Demo 🔍</a>。
 
 <br>
 <br>

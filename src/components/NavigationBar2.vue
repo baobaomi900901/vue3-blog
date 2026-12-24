@@ -12,9 +12,9 @@
       style="zindex: 999"
     > 
       <div class="flex items-center z-50" id="logo">
-        <a href="https://mobytang.com/#/home">
+        <router-link to="/home">
           <img src="../assets/img/logo.png" alt="" class="w-8 h-8" />
-        </a>
+        </router-link>
       </div>
       <!-- mix-blend-mode: difference; -->
       <nav
