@@ -27,6 +27,12 @@ import TextKit from "../pages/TextKit";
 
 const routes = [
   {
+    path: "/studio",
+    name: "studio",
+    component: () => import("../pages/Studio.vue"),
+    meta: { immersive: true },
+  },
+  {
     path: "/",
     component: HelloLoading,
   },

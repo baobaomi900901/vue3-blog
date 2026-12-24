@@ -1,7 +1,7 @@
 <template>
   <!-- v-if="route.path !== '/' && terminal" -->
   <NavigationBar
-    v-if="route.path !== '/'"
+    v-if="route.path !== '/' && !route.meta.immersive"
     class="navBarDisplay"
     :class="{
       'navBarDisplay-open': navBarDisplay == true,
