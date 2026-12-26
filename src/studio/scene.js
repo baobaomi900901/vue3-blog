@@ -102,6 +102,7 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
   }
   const panelMatrix = new T.Matrix4()
   let projected = null
+  let staticDisplay = false
   function displayScale({ w, h, panel }, size) {
     let pixels = Math.min(width * w / size.x, height * h / size.y)
     // Reserve the top controls when the screen can't fit between them.
@@ -139,7 +140,15 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
   }
   function projectPanel() {
     placePanel(displays.play)
-    if (!travel) projected = displays[active]?.element ? active : null
+    if (!travel) {
+      projected = displays[active]?.element ? active : null
+      staticDisplay = active === 'work' || active === 'ipad'
+      if (active === 'play') {
+        // The portfolio animation stays visible until its right edge leaves the viewport on the left.
+        clip.set(monitors.work.geometry.parameters.width / 2, 0, 0)
+        staticDisplay = reduced || monitors.work.localToWorld(clip).project(camera).x <= -1
+      }
+    }
     if (projected === 'ipad') {
       placePanel(displays.ipad)
       // Only the tablet has a separate room texture.
@@ -405,8 +414,8 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     else renderer.render(scene, camera)
     screenBar.dial.getWorldPosition(clip).project(camera)
     point('lamp', ((clip.x + 1) * width) / 2, ((1 - clip.y) * height) / 2)
+    if (staticDisplay && !travel && goal === value) return
     // With reduced motion the clock, pointer and controls wake a still scene on demand.
-    if ((active === 'work' || projected) && !travel && goal === value) return
     if (!reduced || animating || travel || moving || joystick.moving || cover.moving) requestFrame()
   }
   function visibility() {

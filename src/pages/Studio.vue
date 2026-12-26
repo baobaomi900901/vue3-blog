@@ -155,6 +155,7 @@
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { createStudio } from '../studio/scene'
+import { github, uiautoma } from '../studio/tabletContent.js'
 import { beijingTime, watchWeather } from '../studio/weather'
 import MonitorGallery from '../studio/MonitorGallery.vue'
 import TabletProfile from '../studio/TabletProfile.vue'
@@ -187,6 +188,10 @@ const areas = {
     more: '更多创意代码',
     icon: 'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
     links: [
+      ['uiautoma.com', uiautoma, '通用 Agent 的 Computer Use（最近主要精力）'],
+      ['UiPilot_tools', `${github}/UiPilot_tools`, '快速启动器（Win / Mac）'],
+      ['xpath', `${github}/xpath`, 'Web / 桌面元素识别靶场集'],
+      ['AnimeDemo', `${github}/AnimeDemo`, 'Web 动画'],
       ['Loading Kit', '#/loadingKit', '加载动画'],
       ['Text Anime Kit', '#/textKit', '文字动效'],
       ['自定义鼠标指针', '/WebDemo/鼠标指针准星/index.html', '准星'],
