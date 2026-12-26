@@ -580,11 +580,11 @@ function stripedTail() {
     [0, 0, 0],
     [0.128, -0.044, 0.046],
     [0.237, -0.099, 0.121],
-    [0.383, -0.14, 0.249],
-    [0.412, -0.299, 0.454],
-    [0.308, -0.422, 0.61],
-    [0.168, -0.458, 0.674],
-    [0.109, -0.436, 0.707],
+    [0.35, -0.116, 0.21],
+    [0.414, -0.205, 0.332],
+    [0.395, -0.298, 0.449],
+    [0.315, -0.331, 0.51],
+    [0.253, -0.312, 0.53],
   ]
   // Flare the first rings into the fur on the rump.
   const tube = stroke(path, 0.076, 0xffffff, 96, 20, 0.68, coat.tail, 0.043)
@@ -598,7 +598,7 @@ function stripedTail() {
   }
 }
 
-export function createCat(s, camera, canvas, reduced) {
+export function createCat(s, camera, canvas, reduced, requestFrame) {
   const warmth = { value: 0 }
   s.transition((k) => {
     warmth.value = k
@@ -633,6 +633,7 @@ export function createCat(s, camera, canvas, reduced) {
   const bubble = createSleepBubble(s, anchor, camera, canvas, reduced)
   const hearts = createPetHearts(s, anchor, camera, canvas, reduced)
   return animateCat(camera, canvas, reduced, {
+    requestFrame,
     cat,
     trunk,
     paws,

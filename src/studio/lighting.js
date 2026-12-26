@@ -94,17 +94,13 @@ const compose = `
   float contact(float z) {
     float occlusion=0.;
     vec2 dir=vec2(.8,.6);
-    for(int i=0;i<7;i++){
-      float r=.026+.0061*float(i*i);
+    for(int i=0;i<4;i++){
+      float r=.026+.0244*float(i*i);
       vec2 delta=dir*pixel*clamp(focal*r/z,1.,37.);
       occlusion+=max(0.,horizon(z,delta,r)+horizon(z,-delta,r)-.045);
       dir=mat2(.362,.932,-.932,.362)*dir;
     }
-    return clamp(1.-.142*occlusion,.26,1.);
-  }
-  vec3 upsample(sampler2D tex,vec2 r) {
-    return .25*(texture2D(tex,coord+r).rgb+texture2D(tex,coord-r).rgb
-      +texture2D(tex,coord+vec2(r.x,-r.y)).rgb+texture2D(tex,coord+vec2(-r.x,r.y)).rgb);
+    return clamp(1.-.235*occlusion,.26,1.);
   }
   vec3 shoulder(vec3 c){
     // Leave the midtones intact and roll the top stops into white.
@@ -112,7 +108,8 @@ const compose = `
     return min(c,vec3(.68))+.32*(1.-exp(-excess/.32));
   }
   void main(){
-    vec3 rgb=texture2D(source,coord).rgb;
+    vec4 sceneColor=texture2D(source,coord);
+    vec3 rgb=sceneColor.rgb;
     float z=depthAt(coord);
     if(z<clip.y-.1) {
       rgb*=contact(z);
@@ -120,8 +117,9 @@ const compose = `
       float radial=1.-smoothstep(.02,.78,distance(coord,vec2(.49,.42)));
       rgb+=vec3(.00095,.0052,.036)*warmth*(.25+.75*radial);
     }
-    vec3 bloom=.15*upsample(glow0,1.36*pixel)+.21*upsample(glow1,2.15*pixel)
-      +.24*upsample(glow2,4.3*pixel)+.24*upsample(glow3,8.6*pixel)+.16*upsample(glow4,17.2*pixel);
+    // The mip levels are already blurred. Use their hardware bilinear filtering.
+    vec3 bloom=.15*texture2D(glow0,coord).rgb+.21*texture2D(glow1,coord).rgb
+      +.24*texture2D(glow2,coord).rgb+.24*texture2D(glow3,coord).rgb+.16*texture2D(glow4,coord).rgb;
     rgb+=bloom*mix(.94,.28,hdr)*mix(1.,.49,warmth);
     rgb=LinearTosRGB(vec4(shoulder(max(vec3(0.),rgb)),1.)).rgb;
     float luma=dot(rgb,vec3(.2126,.7152,.0722));
@@ -129,7 +127,8 @@ const compose = `
     rgb=pow(max(vec3(0.),rgb),vec3(mix(1.13,1.075,warmth)))*1.025;
     float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))))-.5;
     rgb+=grain*.018*smoothstep(.017,.16,luma);
-    gl_FragColor=vec4(rgb,1.);
+    // Preserve the code monitor's transparent opening through postprocessing.
+    gl_FragColor=vec4(rgb * sceneColor.a, sceneColor.a);
   }
 `
 
@@ -145,8 +144,6 @@ export function createLightingPass(renderer, camera) {
   const type = useHdr ? T.HalfFloatType : T.UnsignedByteType
   const colorTarget = new Target(1, 1, { type })
   colorTarget.depthTexture = new T.DepthTexture(1, 1, T.UnsignedIntType)
-  // Reflector inherits renderer.outputEncoding in r134. Match both cameras
-  // so a program compiled during a mirrored render can be reused safely.
   renderer.outputEncoding = useHdr ? T.LinearEncoding : T.sRGBEncoding
   colorTarget.texture.encoding = renderer.outputEncoding
   const bloom = Array.from({ length: 5 }, () => new T.WebGLRenderTarget(1, 1, { type, depthBuffer: false }))

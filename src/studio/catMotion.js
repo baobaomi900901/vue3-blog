@@ -4,10 +4,10 @@ const { clamp, smoothstep, lerp } = T.MathUtils
 
 // Track the document boundary, not the canvas. The navigation and detail
 // overlay cover part of the canvas and are still inside the room.
-function watchPointer(canvas) {
+function watchPointer(canvas, requestFrame) {
   const page = document.documentElement
   const pointer = { inside: page.matches(':hover'), known: false, x: 0, y: 0 }
-  let touchUntil = 0
+  let touchUntil = 0, touchTimer
   function enter(e) {
     if (!e.isPrimary) return
     const box = canvas.getBoundingClientRect()
@@ -16,18 +16,25 @@ function watchPointer(canvas) {
     pointer.inside = Math.abs(pointer.x) <= 1 && Math.abs(pointer.y) <= 1
     pointer.known = true
     touchUntil = e.pointerType === 'touch' ? performance.now() + 4500 : 0
+    clearTimeout(touchTimer)
+    if (touchUntil) touchTimer = setTimeout(requestFrame, 4501)
+    requestFrame()
   }
   function leave(e) {
     if (e?.pointerType === 'touch') return
     pointer.inside = false
     touchUntil = 0
+    requestFrame()
   }
   function out(e) {
     if (!e.relatedTarget) leave(e)
   }
   function visibility() {
     if (document.hidden) leave()
-    else if (page.matches(':hover')) pointer.inside = true
+    else if (page.matches(':hover')) {
+      pointer.inside = true
+      requestFrame()
+    }
   }
   const events = [
     [window, 'pointermove', enter],
@@ -44,6 +51,7 @@ function watchPointer(canvas) {
     pointer,
     awake: () => pointer.inside && (!touchUntil || performance.now() < touchUntil),
     dispose() {
+      clearTimeout(touchTimer)
       for (const [target, name, callback] of events) target.removeEventListener(name, callback, true)
     },
   }
@@ -89,9 +97,9 @@ export function animateCat(
   camera,
   canvas,
   reduced,
-  { cat, trunk, paws, head, jaw, eyes, tail, tufts, bubble, hearts, expression }
+  { cat, trunk, paws, head, jaw, eyes, tail, tufts, bubble, hearts, expression, requestFrame }
 ) {
-  const input = watchPointer(canvas)
+  const input = watchPointer(canvas, requestFrame)
   const mouse = input.pointer
   const nuzzle = createNuzzle(reduced)
   const upright = head.position.clone()
@@ -188,7 +196,7 @@ export function animateCat(
     const lateral = azimuth - cat.rotation.y
     head.position.x += 0.061 * lean * Math.cos(lateral)
     head.position.z -= 0.061 * lean * Math.sin(lateral)
-    hearts(dt, start, head)
+    const showingHearts = hearts(dt, start, head)
     jaw.set(0, -0.107, 0.167).applyQuaternion(head.quaternion).add(head.position)
     // Small eye movements lead the slower turn of the neck.
     eyes.gaze.value.x = lerp(
@@ -210,6 +218,7 @@ export function animateCat(
     if (!reduced) tailTime += dt * (1 + pet * (0.52 + 0.32 * rub))
     tail.swing(tailTime, reduced ? 0 : alert, sleep * (1 - 0.6 * uncurl), cat, trunk, pet)
     bubble(time, smoothstep(sleep, 0.88, 1) * (1 - smoothstep(wake, 0, 0.39)), pos)
+    return showingHearts || (!awake && !rest) || (!wasReady && ready)
   }
   return {
     get ready() {
@@ -237,9 +246,7 @@ function tailPoses(bones) {
     [0.431, 0.084, 0.027],
     [0.341, 0.083, 0.164],
     [0.226, 0.08, 0.262],
-    [0.103, 0.08, 0.326],
-    [-0.018, 0.076, 0.352],
-    [-0.088, 0.078, 0.323],
+    [0.158, 0.08, 0.309],
   ])
   const arch = path([
     [0, 0, 0],

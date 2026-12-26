@@ -1,8 +1,9 @@
 <template>
-  <main class="studio" lang="zh-CN" :class="{ warm }" aria-label="MobyTang 的 3D 工作室">
+  <main class="studio" lang="zh-CN" :class="{ warm, viewing: section === 'work' }" aria-label="MobyTang 的 3D 工作室"
+    @pointerdown="closeWeather">
     <canvas
       ref="canvas"
-      aria-label="拖动环绕工作室，滚轮或双指缩放，点击台灯切换灯光。也可以使用下方导航。"
+      aria-label="拖动环绕工作室，滚轮或双指缩放，点击主屏浏览作品集，点击竖屏、iPad 或游戏机查看对应屏幕，点击旋钮或灯条开关屏幕挂灯。"
       @pointerdown="hint = false"
       @wheel.passive="hint = false"
     />
@@ -14,7 +15,18 @@
       <span v-else>正在点亮工作室…</span>
     </div>
 
-    <header v-if="!error">
+    <header v-if="!error && (section === 'play' || section === 'arcade')" class="display-tools">
+      <button class="mode" @click="choose('reset')">
+        <svg viewBox="0 0 24 24"><path d="m10 6-6 6 6 6m-6-6h16" /></svg>
+        返回全景
+      </button>
+      <button v-if="section === 'play'" class="mode" :aria-expanded="showCode" @click="showCode = !showCode">
+        <svg viewBox="0 0 24 24"><path :d="areas.play.icon" /></svg>
+        创意代码
+      </button>
+      <span v-else-if="section === 'arcade'" class="stick-hint">方向键控制摇杆 · 双键斜向</span>
+    </header>
+    <header v-else-if="!error && section !== 'ipad'">
       <button class="signature" aria-label="返回工作室全景" @click="choose('reset')">
         <svg
           width="37"
@@ -31,6 +43,23 @@
         </svg>
         <span>Night Studio</span>
       </button>
+      <details ref="weatherPanel" class="weather">
+        <summary title="查看天气和定位设置">
+          <time>北京时间 {{ clock.time }}</time>
+          <span>·</span>
+          {{ weather.place }} {{ weather.label }}
+          <span v-if="weather.label">{{ weather.temperature }}°C</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </summary>
+        <div class="forecast">
+          <p v-if="weather.status" role="status">{{ weather.status }}</p>
+          <template v-if="canLocate && weather.place === '深圳'">
+            <p>允许定位后，将用大致经纬度向 Open-Meteo 查询当地天气。</p>
+            <button :disabled="weather.locating" @click="weatherService.locate()">使用我的位置</button>
+          </template>
+          <a href="https://open-meteo.com/" target="_blank" rel="noopener">天气数据来自 Open-Meteo ↗</a>
+        </div>
+      </details>
       <div class="tools">
         <button class="mode" :aria-pressed="warm" :aria-label="names.lamp" @click="choose('lamp')">
           <i></i>{{ warm ? '暖光' : '霓虹' }}
@@ -58,23 +87,33 @@
       v-show="loaded && !section && hint && !error && !hovered"
       ref="tip"
       class="lamp-tip"
-      @click="choose('lamp')"
+      @click="choose('bar')"
     >
-      <span></span>点击台灯切换光线
+      <span></span>点击旋钮开关挂灯
     </button>
-    <span v-show="hovered && !error" class="tag" ref="label">{{ names[hovered] }}</span>
+    <span v-show="hovered && hovered !== 'work' && !error" class="tag" ref="label">{{ names[hovered] }}</span>
 
+    <MonitorGallery
+      v-if="section === 'work' && screenSize"
+      :style="screenSize"
+      @close="choose('reset')"
+    />
+    <div ref="terminal" class="projection terminal-screen" :inert="terminalReady ? null : ''">
+      <CodeTerminal :focused="terminalReady" :projects="areas.play.links" @close="choose('reset')" />
+    </div>
+    <div ref="projection" v-show="projected === 'ipad'" class="projection" :inert="interactive ? null : ''">
+      <TabletProfile v-if="projected === 'ipad'" :focused="interactive" @close="choose('reset')" />
+    </div>
     <transition name="panel">
-      <aside v-if="section" :key="section" :aria-label="info.title">
-        <button class="back" @click="choose('reset')">
+      <aside v-if="section === 'blog' || section === 'cat' || showCode" :key="section" :aria-label="info.title">
+        <button class="back" @click="showCode ? showCode = false : choose('reset')">
           <svg viewBox="0 0 24 24"><path d="m10 6-6 6 6 6m-6-6h16" /></svg>
-          返回全景
+          {{ showCode ? '返回代码屏' : '返回全景' }}
         </button>
         <h1>{{ info.title }}</h1>
         <p v-if="info.intro">{{ info.intro }}</p>
         <div v-else class="links">
           <a v-for="item in info.links" :key="item[0]" :href="item[1]" target="_blank" rel="noopener">
-            <img v-if="item[2]" :src="item[2]" alt="" />
             {{ item[0] }}
             <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></svg>
           </a>
@@ -85,8 +124,8 @@
       </aside>
     </transition>
 
-    <footer v-if="!error">
-      <div class="instructions" v-show="!section">
+    <footer v-if="!error && !section">
+      <div class="instructions">
         <svg viewBox="0 0 24 24">
           <rect x="5" y="2" width="14" height="20" rx="7" />
           <path d="M12 6v4" />
@@ -105,7 +144,7 @@
           {{ item.label }}
         </button>
       </nav>
-      <router-link v-show="!section" class="classic" to="/home" target="_blank" rel="noopener">
+      <router-link class="classic" to="/home" target="_blank" rel="noopener">
         浏览原首页
         <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></svg>
       </router-link>
@@ -116,22 +155,15 @@
 <script setup>
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { createStudio } from '../studio/scene'
-import glaze from '../assets/img/glaze.jpg'
-import data from '../assets/img/dataview.jpg'
-import system from '../assets/img/Design-system.png'
+import { beijingTime, watchWeather } from '../studio/weather'
+import MonitorGallery from '../studio/MonitorGallery.vue'
+import TabletProfile from '../studio/TabletProfile.vue'
+import CodeTerminal from '../studio/CodeTerminal.vue'
 
 const areas = {
   work: {
     label: '作品集',
-    title: '精选作品',
-    route: '/home',
-    more: '浏览全部作品',
     icon: 'M5 4h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8',
-    links: [
-      ['Glaze Studio', '#/glaze', glaze],
-      ['数据可视化平台', '#/visualized-data-platform', data],
-      ['四格互联设计系统', '#/segi-design-system', system],
-    ],
   },
   blog: {
     label: '博客',
@@ -155,10 +187,18 @@ const areas = {
     more: '更多创意代码',
     icon: 'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
     links: [
-      ['Loading Kit', '#/loadingKit'],
-      ['Text Anime Kit', '#/textKit'],
-      ['自定义鼠标指针', '/WebDemo/鼠标指针准星/index.html'],
+      ['Loading Kit', '#/loadingKit', '加载动画'],
+      ['Text Anime Kit', '#/textKit', '文字动效'],
+      ['自定义鼠标指针', '/WebDemo/鼠标指针准星/index.html', '准星'],
     ],
+  },
+  ipad: {
+    label: 'iPad Pro',
+    icon: 'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM9 17h6',
+  },
+  arcade: {
+    label: '游戏机',
+    icon: 'M5 3h14v12H5zM5 15l-2 5h18l-2-5M8 7h8v4H8z',
   },
   cat: {
     label: '关于我',
@@ -174,6 +214,7 @@ const canvas = ref(null),
   label = ref(null)
 const loaded = ref(false),
   warm = ref(true),
+  barOn = ref(true),
   hint = ref(true),
   error = ref(false)
 const hovered = ref(null),
@@ -184,16 +225,50 @@ const info = computed(() => areas[section.value])
 const names = computed(() => ({
   ...Object.fromEntries(Object.entries(areas).map(([k, v]) => [k, v.label])),
   lamp: warm.value ? '切换到霓虹' : '切换到暖光',
+  bar: barOn.value ? '关闭屏幕挂灯' : '打开屏幕挂灯',
+  mouse: '移动鼠标',
   reset: '返回全景',
 }))
-let studio
+const weatherPanel = ref(null)
+const screenSize = ref(null)
+const terminal = ref(null)
+const projection = ref(null)
+const projected = ref(null)
+const settled = ref(false)
+const showCode = ref(false)
+const interactive = computed(() => settled.value && !showCode.value)
+const terminalReady = computed(() => projected.value === 'play' && interactive.value)
+const weather = ref({ place: '深圳', status: '正在获取天气…' })
+const clock = ref(beijingTime())
+const canLocate = !!navigator.geolocation
+let studio, weatherService, minuteTimer
+function closeWeather(event) {
+  if (weatherPanel.value && !weatherPanel.value.contains(event.target)) weatherPanel.value.open = false
+}
+function syncOutside() {
+  clock.value = beijingTime()
+  studio.setOutside({ ...clock.value, ...weather.value })
+  clearTimeout(minuteTimer)
+  minuteTimer = setTimeout(syncOutside, 60000 - Date.now() % 60000)
+}
+function stopWeather() {
+  clearTimeout(minuteTimer)
+  document.removeEventListener('visibilitychange', syncOutside)
+  weatherService?.dispose()
+}
 function choose(id) {
   hint.value = false
+  if (id === 'bar') {
+    barOn.value = !barOn.value
+    studio?.setScreenBar(barOn.value)
+    return
+  }
   if (id === 'lamp') {
     warm.value = !warm.value
     studio?.setWarm(warm.value)
     return
   }
+  showCode.value = false
   section.value = areas[id] ? id : null
   studio?.focus(section.value)
 }
@@ -207,7 +282,15 @@ function point(type, x, y) {
   el.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)'
 }
 function key(e) {
-  if (error.value || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return
+  if (error.value || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.repeat) return
+  if (e.key === 'Escape' && weatherPanel.value?.open) {
+    weatherPanel.value.open = false
+    return
+  }
+  if (e.key === 'Escape' && showCode.value) {
+    showCode.value = false
+    return
+  }
   if (e.key === 'Escape' || e.key.toLowerCase() === 'r') choose('reset')
   if (e.key.toLowerCase() === 'l') choose('lamp')
 }
@@ -219,7 +302,10 @@ function syncFullscreen() {
   fullscreen.value = !!document.fullscreenElement
 }
 function fail() {
+  stopWeather()
   error.value = true
+  projected.value = null
+  showCode.value = false
   section.value = null
   studio?.dispose()
 }
@@ -231,10 +317,25 @@ onMounted(() => {
       initialWarm: warm.value,
       select: choose,
       point,
+      terminal: terminal.value,
+      projection: projection.value,
+      showPanel: (name, ready) => {
+        projected.value = name
+        settled.value = ready
+      },
+      screen: (size) => {
+        screenSize.value = size
+      },
       hover: (id) => {
         hovered.value = id
       },
       failed: fail,
+    })
+    syncOutside()
+    document.addEventListener('visibilitychange', syncOutside)
+    weatherService = watchWeather((value) => {
+      weather.value = value
+      syncOutside()
     })
     loaded.value = true
   } catch (e) {
@@ -243,6 +344,7 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => {
+  stopWeather()
   window.removeEventListener('keydown', key)
   document.removeEventListener('fullscreenchange', syncFullscreen)
   studio?.dispose()
@@ -264,6 +366,14 @@ onBeforeUnmount(() => {
 .studio.warm {
   --accent: #ffbc78;
 }
+.projection {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.projection[inert] { pointer-events: none; }
+.terminal-screen[inert] { z-index: -1; }
 canvas,
 .status {
   position: absolute;
@@ -276,6 +386,31 @@ canvas,
 }
 canvas:active {
   cursor: grabbing !important;
+}
+.viewing canvas, .studio:has(.display-tools) canvas {
+  cursor: zoom-out !important;
+}
+.display-tools {
+  z-index: 1;
+  top: max(10px, env(safe-area-inset-top));
+  padding: 0 14px;
+}
+.stick-hint {
+  font-size: 13px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: #0c0d16b8;
+}
+@media (pointer: coarse), (max-width: 400px) {
+  .stick-hint { display: none; }
+}
+.viewing header {
+  z-index: 1;
+}
+@media (max-height: 570px), (min-aspect-ratio: 5/4) {
+  .viewing header {
+    display: none;
+  }
 }
 .status {
   display: flex;
@@ -348,6 +483,53 @@ nav button,
 }
 .signature svg {
   width: 31px;
+}
+.weather {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: clamp(18px, 3vw, 52px);
+  pointer-events: auto;
+  color: #cdd2e5;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 5px #020411;
+}
+.weather summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  cursor: pointer;
+}
+.weather summary::-webkit-details-marker {
+  display: none;
+}
+.weather summary svg {
+  width: 14px;
+  height: 14px;
+}
+.weather[open] svg {
+  transform: rotate(180deg);
+}
+.forecast {
+  width: min(246px, 88vw);
+  margin-top: 8px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid #ffffff24;
+  background: #0d1022eb;
+  backdrop-filter: blur(18px);
+}
+.forecast p {
+  margin: 0 0 10px;
+}
+.forecast button {
+  display: block;
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+.forecast a:hover, .weather summary:hover {
+  color: var(--accent);
 }
 .tools {
   gap: 6px;
@@ -422,6 +604,14 @@ nav {
   backdrop-filter: blur(22px);
   box-shadow: 0 5px 26px #0004;
 }
+/* Keep the canvas destinations reachable by keyboard without a visible dock. */
+nav:not(:focus-within) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+nav:not(:focus-within) button {
+  pointer-events: none;
+}
 nav button {
   height: 42px;
   justify-content: center;
@@ -446,7 +636,7 @@ nav button {
 }
 .lamp-tip {
   --stem: 27px;
-  margin: calc(-41px - var(--stem)) 0 0 -80px;
+  margin: calc(8px + var(--stem)) 0 0 -28px;
   pointer-events: auto;
   letter-spacing: 0.04em;
 }
@@ -455,14 +645,14 @@ nav button {
   position: absolute;
   height: var(--stem);
   width: 1px;
-  top: 100%;
-  left: 80px;
-  background: linear-gradient(#fff6, #ffdfaa);
+  bottom: 100%;
+  left: 28px;
+  background: linear-gradient(#ffdfaa, #fff6);
 }
 .lamp-tip span {
   position: absolute;
-  top: calc(100% + var(--stem) - 1px);
-  left: 77px;
+  bottom: calc(100% + var(--stem) - 1px);
+  left: 25px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -505,12 +695,6 @@ aside p {
 .links a {
   padding: 15px 0;
   border-top: 1px solid #ffffff21;
-}
-.links img {
-  width: 61px;
-  height: 39px;
-  object-fit: cover;
-  border-radius: 5px;
 }
 .links svg {
   margin-left: auto;
@@ -560,7 +744,7 @@ aside p {
 }
 @media (max-width: 759px) and (max-aspect-ratio: 103/100) {
   .lamp-tip {
-    --stem: 28vw;
+    --stem: 6vw;
   }
   header {
     top: max(14px, env(safe-area-inset-top));
@@ -613,10 +797,6 @@ aside p {
     padding: 7px 0;
     font-size: 13px;
   }
-  .links img {
-    width: 42px;
-    height: 26px;
-  }
   .more {
     margin-top: 7px;
     padding: 8px 0;
@@ -625,7 +805,7 @@ aside p {
   .instructions {
     display: flex;
     position: fixed;
-    bottom: calc(max(16px, env(safe-area-inset-bottom)) + 90px);
+    bottom: max(20px, env(safe-area-inset-bottom));
     font-size: 12px;
   }
   .classic {

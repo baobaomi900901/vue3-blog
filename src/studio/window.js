@@ -1,26 +1,57 @@
 import * as T from 'three'
 
-// A deterministic skyline behind the glass. Neon and tungsten share the same buildings.
-function city(ctx, w, h, warm) {
+// Keep the same buildings and windows as the light changes.
+function city(ctx, w, h, { daylight, twilight, clouds = 0, fog, storm, time }) {
+  ctx.save()
   let seed = 907
   const rand = () => (seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296
+  const shade = (night, day, sunset) => {
+    const color = new T.Color(night).lerp(new T.Color(day), daylight)
+    if (sunset) color.lerp(new T.Color(sunset), twilight * (1 - clouds * 0.7))
+    return color.getStyle()
+  }
   const sky = ctx.createLinearGradient(0, 0, 0, h)
-  sky.addColorStop(0, warm ? '#0d2141' : '#030a20')
-  sky.addColorStop(0.64, warm ? '#354e84' : '#17205c')
-  sky.addColorStop(1, '#0b1036')
+  sky.addColorStop(0, shade(0x071739, 0x499de2, 0x615b9d))
+  sky.addColorStop(0.48, shade(0x334e89, 0xfff9ea, time < '12:00' ? 0xffc590 : 0xff8366))
+  sky.addColorStop(1, shade(0x0b1036, 0x96cee7))
   ctx.fillStyle = sky
   ctx.fillRect(0, 0, w, h)
+  const haze = shade(0x374766, storm ? 0x697e99 : 0xc2d2df)
+  ctx.fillStyle = haze
+  ctx.globalAlpha = clouds * 0.72
+  ctx.fillRect(0, 0, w, h)
+  for (let i = 0; i < 65; i++) {
+    const x = rand() * w, y = rand() * h * 0.36
+    const r = 70 + rand() * 170
+    const cloud = ctx.createRadialGradient(x, y, 0, x, y, r)
+    cloud.addColorStop(0, shade(0x91b3d0, 0xffffff))
+    cloud.addColorStop(1, 'transparent')
+    ctx.fillStyle = cloud
+    ctx.globalAlpha = clouds * (storm ? 0.08 : 0.22)
+    ctx.fillRect(x - r, y - r, r * 2, r * 2)
+  }
+  ctx.globalAlpha = 1
+  const faces = [
+    [0x16336b, 0x091b42, 0x040e27],
+    [0x122559, 0x0f1642, 0x06142e],
+    [0x0e204a, 0x061031, 0x060a25],
+  ]
+  const lit = [
+    [0xa4c7dc, 0x79a0bf, 0x517799],
+    [0x86abc5, 0x6489aa, 0x426689],
+    [0x7196b4, 0x486d94, 0x304e73],
+  ]
   for (let layer = 0; layer < 3; layer++) {
     let x = -50
     while (x < w) {
       const width = 65 + rand() * 156 + layer * 40
-      const y = (0.06 + layer * 0.21 + rand() * 0.4) * h
+      const y = (0.19 + layer * 0.19 + rand() * 0.32) * h
       const primary = rand() < 0.45
-      const hot = warm ? '#ffd694' : primary ? '#fe3baa' : '#1ef5ff'
+      const hot = shade(primary ? 0xffbb72 : 0x59eaff, 0xfff4d2)
       const tower = ctx.createLinearGradient(x, 0, x + width, 0)
-      tower.addColorStop(0, ['#16336b', '#091b42', '#040e27'][layer])
-      tower.addColorStop(0.62, ['#122559', '#0f1642', '#06142e'][layer])
-      tower.addColorStop(0.63, ['#0e204a', '#061031', '#060a25'][layer])
+      for (const [i, stop] of [0, 0.62, 0.63].entries()) {
+        tower.addColorStop(stop, shade(faces[i][layer], lit[i][layer]))
+      }
       ctx.fillStyle = tower
       ctx.fillRect(x, y, width, h)
       if (rand() < 0.55) {
@@ -34,8 +65,8 @@ function city(ctx, w, h, warm) {
         for (let b = y + 18; b < h; b += step * 1.65) {
           const b1 = rand()
           if (b1 < 0.47) continue
-          ctx.fillStyle = b1 > 0.945 ? hot : '#76caff'
-          ctx.globalAlpha = b1 > 0.945 ? 0.98 : 0.08 + rand() * 0.26
+          ctx.fillStyle = b1 > 0.945 ? hot : '#a9dcff'
+          ctx.globalAlpha = b1 > 0.945 ? 0.98 - daylight * 0.64 : 0.08 + rand() * 0.26
           ctx.fillRect(a, b, step * 0.58, step * 0.87)
         }
       ctx.globalAlpha = 1
@@ -43,7 +74,7 @@ function city(ctx, w, h, warm) {
         ctx.shadowBlur = 26
         ctx.shadowColor = hot
         ctx.fillStyle = hot
-        ctx.globalAlpha = warm ? 0.36 : 0.94
+        ctx.globalAlpha = 0.68 * (1 - daylight)
         for (let j = 0; j < 4; j++) ctx.fillRect(x + width * 0.5, y + 14 + j * 33, 10, 23)
         ctx.shadowBlur = 0
         ctx.globalAlpha = 1
@@ -51,37 +82,16 @@ function city(ctx, w, h, warm) {
       x += width + rand() * 13
     }
   }
-  // Bright window clusters give the distant skyline some larger landmarks.
-  for (const [left, top, neon] of [
-    [0.13, 0.19, '#ff178a'],
-    [0.275, 0.4, '#ff1398'],
-    [0.91, 0.16, '#ff178a'],
-    [0.59, 0.23, '#00eaff'],
-  ]) {
-    const light = warm ? '#ffb25c' : neon
-    ctx.shadowColor = light
-    ctx.shadowBlur = warm ? 13 : 47
-    ctx.fillStyle = light
-    ctx.globalAlpha = warm ? 0.7 : 1
-    for (let col = 0; col < 3; col++)
-      for (let row = 0; row < 4; row++) {
-        const x = w * left + col * 15,
-          y = h * top + row * 23
-        ctx.fillRect(x, y, 10, 16)
-        if (!warm) {
-          ctx.fillStyle = '#f4faff'
-          ctx.fillRect(x + 1.5, y + 1.5, 7, 13)
-          ctx.fillStyle = light
-        }
-      }
-  }
+  ctx.globalAlpha = fog ? 0.67 : clouds * 0.13
+  ctx.fillStyle = haze
+  ctx.fillRect(0, 0, w, h)
+  ctx.restore()
 }
 
 // A continuous skyline wraps the two sides of the bay. The rain layer is closer
 // to the camera than the buildings, so orbiting moves it against the skyline.
 function glazing(s) {
-  const night = s.texture(1792, 1024, (...args) => city(...args, false))
-  const day = s.texture(1792, 1024, (...args) => city(...args, true))
+  const skyline = s.texture(1792, 1024, () => {})
   const glass = s.texture(1536, 1024, (ctx, width, height) => {
     for (let i = 0; i < 4250; i++) {
       const x = Math.random() * width,
@@ -112,21 +122,34 @@ function glazing(s) {
     ctx.fillStyle = light
     ctx.fillRect(0, 0, width, height)
   })
-  const cool = s.basic(0xd7e2ff, 0xffffff, { map: night })
-  const warm = s.basic(0xffffff, 0xffffff, { map: day, transparent: true, depthWrite: false })
+  const cityscape = s.basic(0xffffff, 0xffffff, { map: skyline })
   const beads = s.basic(0xffffff, 0xffffff, { map: glass, transparent: true, depthWrite: false })
-  s.transition((k) => {
-    warm.opacity = k
-    beads.opacity = 0.74 - 0.22 * k
-  })
-  return (wall, w, start, end) => {
+  const precipitation = []
+  let previous
+  function setOutside(outside) {
+    const { daylight, twilight, clouds, fog, rain, storm, snow } = outside
+    const key = [daylight, twilight, clouds, fog, rain, storm, snow].join()
+    if (key === previous) return false
+    previous = key
+    const canvas = skyline.image
+    city(canvas.getContext('2d'), canvas.width, canvas.height, outside)
+    skyline.needsUpdate = true
+    beads.visible = !!rain
+    beads.opacity = storm ? 0.85 : 0.58
+    for (const { streaks, flakes } of precipitation) {
+      streaks.visible = !!rain
+      streaks.material.opacity = storm ? 0.45 : 0.25
+      flakes.visible = !!snow
+    }
+    return true
+  }
+  function pane(wall, w, start, end) {
     const plane = new T.PlaneGeometry(w + 0.04, 3.88)
     const uv = plane.attributes.uv
     for (let i = 0; i < uv.count; i++) uv.setX(i, start + (end - start) * uv.getX(i))
     const far = plane.clone()
     far.scale(1.095, 1.07, 1)
-    s.mesh(wall, far, cool, 0, 3.01, -0.21)
-    s.mesh(wall, far, warm, 0, 3.01, -0.203).renderOrder = -3
+    s.mesh(wall, far, cityscape, 0, 3.01, -0.21)
     s.mesh(wall, plane, beads, 0, 3.01, -0.035).renderOrder = -2
     const drops = []
     for (let i = 0; i < 270; i++) {
@@ -147,16 +170,24 @@ function glazing(s) {
       })
     )
     rain.position.set(0, 1.1, -0.002)
-    wall.add(rain)
+    const snow = new T.Points(geometry, new T.PointsMaterial({
+      size: 0.055, color: 0xffffff, opacity: 0.85, transparent: true, depthWrite: false,
+    }))
+    snow.position.copy(rain.position)
+    wall.add(rain, snow)
+    precipitation.push({ streaks: rain, flakes: snow })
     s.update((t) => {
+      if (!rain.visible && !snow.visible) return
+      const speed = snow.visible ? 0.27 : 1
       for (let i = 0; i < pos.count; i += 2) {
-        const y = (drops[i * 3 + 1] - ((t * (0.33 + (i % 11) * 0.09)) % 3.64) + 3.64) % 3.64
+        const y = (drops[i * 3 + 1] - ((t * speed * (0.33 + (i % 11) * 0.09)) % 3.64) + 3.64) % 3.64
         pos.setY(i, y)
-        pos.setY(i + 1, y + drops[i * 3 + 4] - drops[i * 3 + 1])
+        pos.setY(i + 1, snow.visible ? y : y + drops[i * 3 + 4] - drops[i * 3 + 1])
       }
       pos.needsUpdate = true
     })
   }
+  return { pane, setOutside }
 }
 
 function canopy(s, steel, chrome) {
@@ -212,7 +243,7 @@ export function createWindow(s, frame) {
   const steel = mat(0x171e33, 0x343146, { roughness: 0.32, metalness: 0.52 })
   const chrome = mat(0x95a3bc, 0xb9a49b, { roughness: 0.24, metalness: 0.77 })
   const edge = mat(0x2d4568, 0x424363, { roughness: 0.33, metalness: 0.45 })
-  const panes = glazing(s)
+  const { pane, setOutside } = glazing(s)
   for (const [x1, z1, x2, z2, count, u0, u1] of [
     [1.12, -2.4, 3.31, -2.4, 2, 0, 0.4],
     [3.31, -2.4, 5.91, -0.45, 3, 0.4, 1],
@@ -225,7 +256,7 @@ export function createWindow(s, frame) {
     box(wall, steel, w, 0.105, 0.43, 0, 1.06, 0.04, 0.02)
     box(wall, edge, w, 0.032, 0.45, 0, 1.12, 0.044, 0.011)
     box(wall, steel, w, 0.095, 0.278, 0, 0.94, 0.024, 0.012)
-    panes(wall, w, u0, u1)
+    pane(wall, w, u0, u1)
     for (let i = 0; i <= count; i++) {
       const x = w * (i / count - 0.5)
       const width = i === 0 || i === count ? 0.13 : 0.064
@@ -265,4 +296,5 @@ export function createWindow(s, frame) {
   }
   box(root, frame, 2.22, 0.23, 0.41, 2.215, 5.28, -2.484, 0.025)
   canopy(s, steel, chrome)
+  return setOutside
 }

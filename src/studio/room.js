@@ -4,6 +4,7 @@ import { chair } from './seating'
 import { createWindow } from './window'
 import { color } from './kit'
 import { neonLogo } from './sign'
+import { wallFoldX, wallOffset } from './layout'
 
 function wallArt(s) {
   const pin = s.mat(0xccccdd, 0xbbbbbb, { metalness: 0.56, roughness: 0.26 })
@@ -80,7 +81,7 @@ function wallArt(s) {
 }
 
 export function createRoom(s) {
-  const { root, box, mat } = s
+  const { root, mat } = s
   const plaster = s.texture(1024, 1024, (ctx, w, h) => {
     const img = ctx.createImageData(w, h)
     for (let i = 0; i < img.data.length; i += 4) {
@@ -98,53 +99,59 @@ export function createRoom(s) {
     bumpScale: 0.001,
   })
   const wall = mat(0x29283a, 0x827487, { map: plaster, roughness: 0.86, bumpMap: plaster, bumpScale: 0.0028 })
-  const steps = [
-    [-6.038, 5.04],
-    [-3.996, 5.61],
-    [-2.755, 6.005],
-    [-1.651, 6.407],
-  ]
-  function backing(inset, m, z, depth) {
-    const path = new T.Shape()
-    path.moveTo(steps[0][0] + inset, 0)
-    for (let i = 0; i < steps.length; i++) {
-      const [x, y] = steps[i]
-      path.lineTo(x + inset, y - inset)
-      path.lineTo(steps[i + 1] ? steps[i + 1][0] + inset : 1.285 - inset, y - inset)
-    }
-    path.lineTo(1.285 - inset, 0)
-    path.closePath()
-    const block = new T.ExtrudeGeometry(path, {
-      depth,
-      bevelSegments: 3,
-      bevelSize: 0.018,
-      bevelThickness: 0.019,
-    })
-    const uv = block.attributes.uv
-    for (let n = 0; n < uv.count; n++) uv.setXY(n, uv.getX(n) * 0.17, uv.getY(n) * 0.17)
-    s.mesh(root, block, m, 0, 0, z)
-  }
-  backing(0, frame, -2.681, 0.283)
-  backing(0.126, wall, -2.397, 0.061)
   const rim = mat(0x434362, 0x877386, { roughness: 0.38, metalness: 0.45 })
-  const outline = s.basic(0xf643b8, 0x7f79a6)
-  for (const [i, [x, y]] of steps.entries()) {
-    const end = steps[i + 1]?.[0] ?? 1.28
-    const prev = steps[i - 1]?.[1] ?? 4.2
-    box(root, rim, end - x + 0.05, 0.132, 0.43, (x + end) / 2, y - 0.052, -2.474, 0.015)
-    box(root, rim, 0.13, y - prev + 0.005, 0.43, x + 0.039, (y + prev) / 2, -2.474, 0.013)
-    box(root, outline, end - x, 0.011, 0.017, (x + end) / 2, y + 0.012, -2.267, 0.004)
+  const outline = s.basic(0xba438e, 0x9890ac)
+
+  // Split every layer at the same plane so no triangle bridges the fold.
+  // Each inset follows the complete stair profile, including the vertical risers.
+  function contours(inset) {
+    const low = 5.055 - inset
+    const left = -6.056 + inset
+    const right = 1.303 - inset
+    const wing = [[left, 0], [left, low], [wallFoldX, low]]
+    const main = [[wallFoldX, low]]
+    if (inset) main.push([wallFoldX + inset, low])
+    main.push(
+      [wallFoldX + inset, 5.624 - inset],
+      [-2.755 + inset, 5.624 - inset],
+      [-2.755 + inset, 6.019 - inset],
+      [-1.651 + inset, 6.019 - inset],
+      [-1.651 + inset, 6.421 - inset],
+      [right, 6.421 - inset],
+      [right, 0]
+    )
+    return [wing, main]
   }
-  box(root, frame, 0.234, 4.945, 1.63, -5.939, 2.472, -1.62, 0.079)
-  box(root, frame, 0.184, 6.38, 0.39, 1.211, 3.19, -2.437, 0.028)
+
+  function layer(material, back, front, inset, thickness) {
+    const outside = contours(inset)
+    const inside = thickness && contours(inset + thickness)
+    for (const [i, path] of outside.entries()) {
+      if (inside) path.push(...inside[i].reverse())
+      else path.push([wallFoldX, 0])
+      const shape = new T.Shape(path.map(([x, y]) => new T.Vector2(x, y)))
+      const geo = new T.ExtrudeGeometry(shape, { depth: front - back, bevelEnabled: false })
+      const { position, uv } = geo.attributes
+      for (let n = 0; n < position.count; n++) {
+        position.setZ(n, position.getZ(n) + wallOffset(position.getX(n)))
+        uv.setXY(n, uv.getX(n) * 0.17, uv.getY(n) * 0.17)
+      }
+      geo.computeVertexNormals()
+      s.mesh(root, geo, material, 0, 0, back)
+    }
+  }
+  layer(frame, -2.681, -2.385, 0.012)
+  layer(wall, -2.385, -2.317, 0.116)
+  layer(rim, -2.695, -2.259, 0, 0.14)
+  layer(outline, -2.259, -2.253, 0.022, 0.012)
   // Neon bounce behind the sign and focused highlights on the overhead rails.
   s.glow(root, 0x02c8ff, 2.92, 0.37, -1.32, 4.57, -2.118, 0.16, 0.064)
-  const mirror = platform(s)
-  createWindow(s, frame)
+  platform(s)
+  const setOutside = createWindow(s, frame)
   neonLogo(s)
   wallArt(s)
   chair(s)
-  return mirror
+  return setOutside
 }
 
 export function lightRoom(s) {
@@ -172,15 +179,10 @@ export function lightRoom(s) {
   key.shadow.normalBias = 0.016
   key.shadow.radius = 3
   const point = (x, y, z, d, ...args) => add(new T.PointLight(0xffffff, 1, d, 2), x, y, z, ...args)
-  point(-4.64, 2.51, 0.12, 4.4, 0xff008c, 0xff984e, 1.43, 2.22)
+  // Local lights for the arcade, sign and window.
   point(4.19, 2.44, 1.83, 4.2, 0x00ebff, 0x6093ff, 1.18, 0.53)
   point(-0.91, 5.14, -1.91, 2.61, 0x22e7ff, 0x49caff, 6.4, 2.2)
-  point(-2.29, 2.53, -0.18, 2.14, 0xff9b38, 0xffb145, 3.47, 6.05)
-  point(0.19, 1.99, 0.33, 2.82, 0xff087c, 0xffb189, 1.36, 1.03)
   point(2.82, 3.03, -0.47, 3.72, 0x02dfff, 0x6699ff, 3.2, 1.6)
   add(new T.DirectionalLight(), 3, 0.83, -5, 0x00dfff, 0x5289ff, 1.36, 1.18)
-  add(new T.DirectionalLight(), -3, 1.18, -6, 0xff0083, 0xffcc93, 1.29, 0.71)
-  point(-2.52, 1.15, 1.06, 2.35, 0xff037a, 0xff9143, 2.46, 0.88)
-  point(0.81, 1.06, 1.39, 2.72, 0x00e0ff, 0x5f7bff, 1.75, 0.49)
   return { key, sources }
 }

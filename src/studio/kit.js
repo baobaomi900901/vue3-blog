@@ -1,7 +1,34 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { mergeBufferGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
 export const color = (hex) => new T.Color(hex).convertSRGBToLinear()
+
+// Keep each interactive assembly separately pickable. Repeated opaque pieces
+// share one draw per finish, including the books, foliage and cabinet trim.
+export function batch(s, root) {
+  root.updateWorldMatrix(true, true)
+  const inverse = root.matrixWorld.clone().invert()
+  const batches = new Map()
+  root.traverse((child) => {
+    // A glow's transparent quad often extends beyond the furniture.
+    if (child.isSprite || child.material?.transparent) child.raycast = () => {}
+    if (!child.isMesh || child.isInstancedMesh || child.material.transparent) return
+    const items = batches.get(child.material) || []
+    items.push(child)
+    batches.set(child.material, items)
+  })
+  batches.forEach((items, material) => {
+    if (items.length < 2) return
+    const parts = items.map((child) => {
+      const geo = child.geometry
+      const copy = geo.index ? geo.toNonIndexed() : geo.clone()
+      return copy.applyMatrix4(new T.Matrix4().multiplyMatrices(inverse, child.matrixWorld))
+    })
+    s.mesh(root, mergeBufferGeometries(parts), material)
+    items.forEach((child) => child.removeFromParent())
+  })
+}
 
 // Objects share geometries and own their resources for the lifetime of this preview.
 export function createKit(root) {

@@ -85,6 +85,7 @@ export function createPetHearts(s, anchor, camera, canvas, reduced) {
         heart.material.opacity = smoothstep(t, 0, 0.09) * (1 - smoothstep(t, 0.47, 1))
       }
     }
+    return bursts.some((burst) => burst.age < duration)
   }
 }
 

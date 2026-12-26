@@ -35,9 +35,6 @@ function litSurfaces(sources) {
     patch(x, 3.37, -2.31, front, 3.6, 0x755377, 0xa89493)
     patch(x, 5.18, -2.31, front, 2.8, 0x445071, 0x796888)
   }
-  for (const y of [0.7, 1.86, 3.02, 4.18]) {
-    patch(-4.78, y, -0.75, new T.Vector3(0.352, 0, 0.936), 1.7, 0xd3739c, 0xe19f6c)
-  }
   return patches
 }
 
@@ -121,9 +118,11 @@ const illumination = `
     vec3 uvw=clamp((worldP-gridOrigin)/gridExtent,0.,1.);
     uvw=(.5+uvw*(gridSize-1.))/(gridSize*vec3(1.,1.,6.));
     vec4 lobe=vec4(1.,worldN);
-    vec3 night=roomLight(uvw,lobe);
-    vec3 warm=roomLight(uvw+vec3(0.,0.,.5),lobe);
-    reflectedLight.indirectDiffuse+=material.diffuseColor*mix(night,warm,roomWarmth);
+    // Sample both halves of the baked grid only while changing lamp mode.
+    vec3 gridLight=vec3(0.);
+    if(roomWarmth<1.) gridLight+=(1.-roomWarmth)*roomLight(uvw,lobe);
+    if(roomWarmth>0.) gridLight+=roomWarmth*roomLight(uvw+vec3(0.,0.,.5),lobe);
+    reflectedLight.indirectDiffuse+=material.diffuseColor*gridLight;
 
     // Two narrow softboxes reflected in the curved edges of finished surfaces.
     float grazing=pow(1.-saturate(dot(normal,normalize(vViewPosition))),3.2);

@@ -1,33 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { mergeBufferGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { color } from './kit'
-
-// Keep each interactive assembly separately pickable. Repeated opaque pieces
-// share one draw per finish, including the books, foliage and cabinet trim.
-function batch(s, root) {
-  root.updateWorldMatrix(true, true)
-  const inverse = root.matrixWorld.clone().invert()
-  const batches = new Map()
-  root.traverse((child) => {
-    // A glow's transparent quad often extends beyond the furniture.
-    if (child.isSprite || child.material?.transparent) child.raycast = () => {}
-    if (!child.isMesh || child.material.transparent) return
-    const items = batches.get(child.material) || []
-    items.push(child)
-    batches.set(child.material, items)
-  })
-  batches.forEach((items, material) => {
-    if (items.length < 2) return
-    const parts = items.map((child) => {
-      const geo = child.geometry
-      const copy = geo.index ? geo.toNonIndexed() : geo.clone()
-      return copy.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, child.matrixWorld))
-    })
-    s.mesh(root, mergeBufferGeometries(parts), material)
-    items.forEach((child) => child.removeFromParent())
-  })
-}
+import { batch, color } from './kit'
+import { bookcaseAngle } from './layout'
 
 function arcTube(s, parent, material, points, radius) {
   const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)))
@@ -35,7 +9,7 @@ function arcTube(s, parent, material, points, radius) {
 }
 
 // Keep the glass saturated at grazing angles and expose its brighter core
-// head on. The basic material also works in the floor's reflection pass.
+// head on.
 function glass(s, edge, core, warm, power, warmCore = warm) {
   const lamp = s.basic(edge, warm)
   const filament = { value: color(core) }
@@ -71,22 +45,12 @@ function glass(s, edge, core, warm, power, warmCore = warm) {
 
 // Batch positions are in furniture coordinates. Compute the local falloff
 // there so it adheres to the trim and shaded recesses as the camera moves.
-function reflectedLight(s, materials, fixture) {
+function arcadeSpill(s, material) {
   const warmth = { value: 0 }
   s.transition((k) => {
     warmth.value = k
   })
-  const spill =
-    fixture === 'shelf'
-      ? `
-    float dy = mod(panel.y + 0.58, 1.16) - 0.58;
-    float gap = max(abs(panel.x - 0.036) - 0.61, 0.);
-    vec3 delta = vec3(gap, dy, panel.z - 0.5);
-    float energy = step(0.65, panel.y) / (1. + dot(delta, delta) * 43.);
-    float incidence = 0.22 + 0.78 * max(0., dot(panelNormal, vec3(-sign(panel.x), -0.6, 0.)));
-    vec3 spillColor = mix(vec3(0.49, 0.002, 0.117), vec3(0.45, 0.11, 0.008), lampWarmth);
-    totalEmissiveRadiance += spillColor * energy * incidence;`
-      : `
+  const spill = `
     float dz = panel.z - 0.46 + (panel.y - 2.09) * 0.263;
     float border = max(abs(panel.x), abs(panel.y - 2.09)) - 0.55;
     float crt = 0.18 / (1. + 145. * (dz * dz + border * border));
@@ -95,27 +59,25 @@ function reflectedLight(s, materials, fixture) {
     float marquee = max(panelNormal.z, 0.) * exp(-12. * abs(panel.y - 2.87));
     vec3 rgb = vec3(0., 0.73, 1.) * (crt + 0.38 * foot + 0.043 * console);
     totalEmissiveRadiance += (rgb + vec3(0.25, 0., 0.082) * marquee) * (1. - lampWarmth);`
-  for (const material of materials) {
-    material.customProgramCacheKey = () => 'cabinet-spill-' + fixture
-    material.onBeforeCompile = (shader) => {
-      shader.uniforms.lampWarmth = warmth
-      const varyings = 'varying vec3 panel, panelNormal;\n'
-      shader.vertexShader =
-        varyings +
-        shader.vertexShader.replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-         panel = position;
-         panelNormal = normal;`
-        )
-      shader.fragmentShader =
-        varyings +
-        'uniform float lampWarmth;\n' +
-        shader.fragmentShader.replace(
-          '#include <emissivemap_fragment>',
-          '#include <emissivemap_fragment>\n' + spill
-        )
-    }
+  material.customProgramCacheKey = () => 'arcade-spill'
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.lampWarmth = warmth
+    const varyings = 'varying vec3 panel, panelNormal;\n'
+    shader.vertexShader =
+      varyings +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+       panel = position;
+       panelNormal = normal;`
+      )
+    shader.fragmentShader =
+      varyings +
+      'uniform float lampWarmth;\n' +
+      shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\n' + spill
+      )
   }
 }
 
@@ -176,32 +138,13 @@ function books(s, shelf) {
       ctx.restore()
     })
   })
-  // Bake the falloff from the recessed tubes into the binding atlas. A dark
-  // spine absorbs more light, and each gutter stays dark even when hovered.
-  const spill = s.texture(1536, 512, (ctx) => {
-    ctx.drawImage(atlas.image, 0, 0)
-    const fade = ctx.createLinearGradient(0, 0, 0, 512)
-    fade.addColorStop(0, '#0000')
-    fade.addColorStop(0.12, '#0005')
-    fade.addColorStop(0.45, '#000b')
-    fade.addColorStop(1, '#000f')
-    ctx.fillStyle = fade
-    ctx.fillRect(0, 0, 1536, 512)
-  })
-  const cover = s.mat(0x9996d6, 0xfff9eb, { map: atlas, emissiveMap: spill, roughness: 0.56 })
-  const paper = s.mat(0xd69fce, 0xead2ac, { roughness: 0.81 })
-  const hot = color(0xf94093).multiplyScalar(0.26)
-  const amber = color(0xffab56).multiplyScalar(0.24)
-  s.transition((k) => paper.emissive.copy(hot).lerp(amber, k))
+  const cover = s.mat(0xbebceb, 0xfff9eb, { map: atlas, emissiveMap: atlas, roughness: 0.85 })
+  const paper = s.mat(0xd69fce, 0xead2ac, { roughness: 0.9 })
   const binding = s.basic(0xee5ba8, 0xf5c183)
   let highlight = 0
   s.update((t, k, hover) => {
-    highlight += ((hover === 'blog' ? 0.24 : 0) - highlight) * 0.16
-    cover.emissive.setRGB(
-      0.92 - 0.22 * k + highlight,
-      0.028 + 0.22 * k + highlight * 0.4,
-      0.38 - 0.32 * k + highlight * 0.6
-    )
+    highlight += ((hover === 'blog' ? 0.24 : 0) - highlight) * (t === 0 ? 1 : 0.16)
+    cover.emissive.setScalar(highlight)
   })
   const row = (x, y, books) => {
     books.forEach(([w, h, color], i) => {
@@ -261,57 +204,42 @@ function books(s, shelf) {
   ])
 }
 
+// One continuous square-cornered profile for the case, reveal and inlay.
+function shelfFrame(outer, inner, bottom, depth) {
+  const shape = new THREE.Shape()
+  const top = 3.92 + outer
+  const opening = 3.92 + inner
+  shape.moveTo(-outer, bottom)
+  shape.lineTo(-outer, top)
+  shape.lineTo(outer, top)
+  shape.lineTo(outer, bottom)
+  shape.lineTo(inner, bottom)
+  shape.lineTo(inner, opening)
+  shape.lineTo(-inner, opening)
+  shape.lineTo(-inner, bottom)
+  shape.closePath()
+  return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false })
+}
+
 function bookcase(s, finishes) {
-  const { box, mat, glow } = s
+  const { box, mat } = s
   const shelf = s.group(s.root, -4.956, 0, -1.21)
-  shelf.rotation.y = 0.36
+  shelf.rotation.y = bookcaseAngle
   const frame = mat(0x241e37, 0x625975, { roughness: 0.73, metalness: 0.055 })
-  const walnut = mat(0x40213e, 0x915432, { roughness: 0.38 })
-  const arch = new THREE.Shape()
-  arch.moveTo(-0.99, 0)
-  arch.lineTo(-0.99, 4.5)
-  arch.quadraticCurveTo(-0.99, 4.97, -0.51, 4.97)
-  arch.lineTo(0.99, 4.97)
-  arch.lineTo(0.99, 0)
-  arch.lineTo(0.85, 0)
-  arch.lineTo(0.85, 4.74)
-  arch.lineTo(-0.49, 4.74)
-  arch.quadraticCurveTo(-0.79, 4.74, -0.79, 4.45)
-  arch.lineTo(-0.79, 0)
-  arch.closePath()
-  s.mesh(
-    shelf,
-    new THREE.ExtrudeGeometry(arch, {
-      depth: 1,
-      bevelSize: 0.021,
-      bevelThickness: 0.022,
-      bevelSegments: 3,
-    }),
-    frame,
-    0,
-    0,
-    -0.5
-  )
-  box(shelf, finishes.dark, 1.65, 4.65, 0.06, 0.03, 2.34, -0.49)
-  const strip = glass(s, 0xff0079, 0xffaedc, 0xff851a, 3.15, 0xffdf97)
-  const rail = mat(0x633f61, 0x94796c, { metalness: 0.56, roughness: 0.39 })
-  reflectedLight(s, [frame, walnut, rail], 'shelf')
-  // Rolled fascia, inset runners and double-channel kick plate.
-  const rim = [
-    [-0.92, 0, 0.52],
-    [-0.92, 4.46, 0.52],
-    [-0.86, 4.72, 0.52],
-    [-0.72, 4.85, 0.52],
-    [-0.48, 4.89, 0.52],
-    [0.915, 4.89, 0.52],
-  ]
-  arcTube(s, shelf, rail, rim, 0.022)
-  box(shelf, rail, 0.04, 4.89, 0.034, 0.916, 2.445, 0.52, 0.014)
-  for (const y of [0.044, 0.107]) box(shelf, frame, 1.88, 0.044, 0.09, 0, y, 0.503)
+  const walnut = mat(0x40213e, 0x915432, { roughness: 0.84 })
+  s.mesh(shelf, shelfFrame(1, 0.82, 0, 1.04), frame, 0.03, 0, -0.52)
+  box(shelf, finishes.dark, 1.64, 4.74, 0.06, 0.03, 2.37, -0.49)
+  // Unlit strips keep their color without casting light on the shelves.
+  const strip = s.basic(0xb93875, 0xd39a62)
+  const rail = mat(0x99648e, 0xc59e76, { roughness: 0.78, metalness: 0.12 })
+  s.mesh(shelf, shelfFrame(0.938, 0.882, 0.055, 0.008), finishes.dark, 0.03, 0, 0.52)
+  s.mesh(shelf, shelfFrame(0.921, 0.899, 0.072, 0.007), rail, 0.03, 0, 0.528)
+  box(shelf, finishes.dark, 1.764, 0.056, 0.008, 0.03, 0.083, 0.524)
+  box(shelf, rail, 1.798, 0.022, 0.007, 0.03, 0.083, 0.5315)
   for (const y of [0.17, 1.35, 2.51, 3.67]) {
-    box(shelf, walnut, 1.66, 0.125, 1.01, 0.03, y - 0.0625, 0.036, 0.013)
-    box(shelf, frame, 1.69, 0.096, 0.063, 0.03, y - 0.059, 0.531, 0.013)
-    box(shelf, rail, 1.65, 0.013, 0.034, 0.03, y - 0.015, 0.551)
+    box(shelf, walnut, 1.64, 0.125, 0.94, 0.03, y - 0.0625, 0.01, 0.008)
+    box(shelf, frame, 1.64, 0.125, 0.04, 0.03, y - 0.0625, 0.5, 0.006)
+    box(shelf, rail, 1.58, 0.012, 0.007, 0.03, y - 0.029, 0.5235)
     const lightY = y + 0.971
     box(shelf, finishes.dark, 1.455, 0.079, 0.163, 0.036, lightY + 0.036, 0.419, 0.02)
     for (const sign of [-1, 1]) {
@@ -320,8 +248,6 @@ function bookcase(s, finishes) {
       s.cyl(shelf, rail, 0.023, 0.023, 0.02, x, lightY + 0.018, 0.53, 8).rotation.x = Math.PI / 2
     }
     s.cyl(shelf, strip, 0.021, 0.021, 1.34, 0.036, lightY, 0.504, 12).rotation.z = Math.PI / 2
-    glow(shelf, 0xff007b, 1.97, 0.33, 0.036, lightY, 0.565, 0.72, 0)
-    glow(shelf, 0xff8c1e, 1.78, 0.39, 0.036, lightY - 0.024, 0.565, 0, 0.56)
   }
   books(s, shelf)
   const art = s.texture(256, 384, (ctx) => {
@@ -424,6 +350,49 @@ function leafPrint(s, hanging) {
   })
 }
 
+function floorLeaves(s, plant, geometry, material, branches) {
+  // Keep the stem joints fixed and draw all nine blades together.
+  const blades = new THREE.InstancedMesh(geometry, material, branches.length)
+  blades.castShadow = blades.receiveShadow = true
+  blades.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  plant.add(blades)
+  const pose = new THREE.Object3D()
+  const windAxis = new THREE.Vector3(0.28, 0, -1).normalize()
+  const { smoothstep, randFloat } = THREE.MathUtils
+  let start = 1.8
+  let duration = 2.6
+  let strength = 1
+
+  function bend(elapsed) {
+    branches.forEach(([x, y, z, size, yaw, tilt], i) => {
+      // Wind reaches the window side first. Lower leaves are more sheltered.
+      const delay = (0.25 - x) * 0.5 + (1.85 - y) * 0.16
+      const u = (elapsed - delay) / duration
+      const envelope = smoothstep(u, 0, 0.2) * (1 - smoothstep(u, 0.28, 1))
+      const force = strength * envelope * (0.55 + 0.45 * (y - 1))
+      const sway = 0.08 + 0.15 * Math.sin(13 * u - 0.7)
+      const flutter = Math.sin((32 + i) * u + 2.4 * i)
+      pose.position.set(x, y, z)
+      pose.scale.set(size, size * 0.86, size * 0.86)
+      pose.rotation.set(tilt + force * 0.09 * flutter, yaw + force * 0.07 * flutter, 0, 'YXZ')
+      pose.rotateOnWorldAxis(windAxis, force * sway)
+      pose.updateMatrix()
+      blades.setMatrixAt(i, pose.matrix)
+    })
+    blades.instanceMatrix.needsUpdate = true
+  }
+  bend(0)
+  s.update((t) => {
+    if (t < start) return
+    bend(t - start)
+    if (t >= start + duration + 0.45) {
+      start = t + randFloat(4, 8)
+      duration = randFloat(2.2, 3)
+      strength = randFloat(0.72, 1.15)
+    }
+  })
+}
+
 function planter(s, parent, finishes, x, y, z, hanging) {
   const plant = s.group(parent, x, y, z)
   const r = hanging ? 0.24 : 0.32
@@ -498,7 +467,7 @@ function planter(s, parent, finishes, x, y, z, hanging) {
       [0.21, 1.11, 0.18, 0.41, 0.77, 0.09],
       [-0.061, 1.015, 0.258, 0.36, -0.345, 0.47],
     ]
-    for (const [lx, ly, lz, size, yaw, tilt] of branches) {
+    for (const [lx, ly, lz] of branches) {
       arcTube(
         s,
         plant,
@@ -510,8 +479,8 @@ function planter(s, parent, finishes, x, y, z, hanging) {
         ],
         0.017
       )
-      leaf(lx, ly, lz, size, size * 0.86, yaw, tilt)
     }
+    floorLeaves(s, plant, geo, leaves, branches)
     plant.scale.y = 1.23
     batch(s, plant)
   }
@@ -550,12 +519,10 @@ function arcade(s, finishes) {
   cabinet.rotation.y = -0.99
   const { dark, metal } = finishes
   const casing = mat(0x424366, 0xd3bdab, { roughness: 0.31, metalness: 0.21 })
-  reflectedLight(s, [casing], 'arcade')
+  arcadeSpill(s, casing)
   const red = mat(0xed1639, 0xe6370e, { roughness: 0.16, emissive: 0x340100 })
   const cyan = glass(s, 0x00e4ff, 0xb0ffff, 0x3d4164, 3.05)
   const pink = glass(s, 0xff008f, 0xff92dc, 0xc79c8c, 2.85)
-  const cap = glass(s, 0x44deff, 0xdfffff, 0xedcfb9, 2.6)
-  const collar = mat(0x8d2039, 0xaa6558, { roughness: 0.23, metalness: 0.29 })
   // Side profile in (depth, height) coordinates. Extrude toward +X.
   const outline = new THREE.Shape()
   outline.moveTo(0.64, 0.045)
@@ -593,55 +560,48 @@ function arcade(s, finishes) {
       cyl(cabinet, dark, 0.025, 0.025, 0.018, x, y, 0.606, 12).rotation.x = Math.PI / 2
     }
   }
-  // Coin acceptor, return chute and a recessed grille with individual fins.
-  box(cabinet, dark, 0.391, 0.528, 0.064, -0.198, 0.689, 0.623, 0.03)
-  for (const x of [-0.283, -0.113]) {
-    box(cabinet, metal, 0.127, 0.223, 0.054, x, 0.785, 0.662, 0.014)
-    box(cabinet, red, 0.105, 0.139, 0.036, x, 0.812, 0.689, 0.012)
-    box(cabinet, dark, 0.028, 0.103, 0.015, x, 0.812, 0.708)
-    box(cabinet, dark, 0.108, 0.146, 0.09, x, 0.551, 0.677, 0.014)
-    box(cabinet, metal, 0.078, 0.08, 0.019, x, 0.559, 0.72).rotation.x = -0.19
-  }
+  const coin = s.group(cabinet, -0.274, 0, 0)
+  box(coin, dark, 0.238, 0.528, 0.064, 0, 0.689, 0.623, 0.025)
+  box(coin, metal, 0.156, 0.223, 0.054, 0, 0.785, 0.662, 0.014)
+  box(coin, red, 0.128, 0.153, 0.036, 0, 0.802, 0.689, 0.012)
+  box(coin, dark, 0.028, 0.113, 0.015, 0, 0.802, 0.708)
+  box(coin, dark, 0.14, 0.146, 0.09, 0, 0.551, 0.677, 0.014)
+  box(coin, metal, 0.106, 0.08, 0.019, 0, 0.559, 0.72).rotation.x = -0.19
   for (const y of [0.233, 0.323, 0.413]) box(cabinet, metal, 0.29, 0.012, 0.035, 0.25, y, 0.619)
   box(cabinet, dark, 1.22, 0.089, 1.28, 0, 0.053, 0, 0.022)
   box(cabinet, cyan, 1.09, 0.018, 0.029, 0, 0.094, 0.643)
   glow(cabinet, 0x00bfff, 1.63, 0.36, 0, 0.092, 0.674, 0.6, 0)
   box(cabinet, dark, 1.19, 0.375, 0.62, 0, 1.318, 0.306, 0.03)
-  box(cabinet, dark, 1.18, 0.4, 0.5, 0, 2.86, 0.231, 0.036).rotation.x = -0.125
-  box(cabinet, casing, 1.16, 0.296, 0.043, 0, 2.875, 0.494, 0.019).rotation.x = -0.125
-  box(cabinet, pink, 0.96, 0.087, 0.035, 0, 2.87, 0.521, 0.016).rotation.x = -0.125
-  glow(cabinet, 0xff008a, 1.48, 0.6, 0, 2.87, 0.57, 0.95, 0)
-  for (const y of [2.71, 3.028]) {
+  // Keep the marquee clear of the top edge when looking down over the controls.
+  box(cabinet, dark, 1.18, 0.3, 0.5, 0, 2.91, 0.231, 0.036).rotation.x = -0.125
+  box(cabinet, casing, 1.16, 0.215, 0.043, 0, 2.915, 0.49, 0.019).rotation.x = -0.125
+  box(cabinet, pink, 0.96, 0.087, 0.035, 0, 2.915, 0.517, 0.016).rotation.x = -0.125
+  glow(cabinet, 0xff008a, 1.48, 0.6, 0, 2.915, 0.57, 0.95, 0)
+  for (const y of [2.798, 3.028]) {
     box(cabinet, metal, 1.165, 0.023, 0.078, 0, y, 0.486 - (y - 2.87) * 0.125, 0.011)
   }
   const screen = s.group(cabinet, 0, 2.092, 0.365)
   screen.rotation.x = -0.262
-  box(screen, dark, 1.186, 1.21, 0.187, 0, 0, -0.08, 0.072)
-  box(screen, metal, 1.04, 1.034, 0.093, 0, -0.006, 0.02, 0.046)
+  // Seat the surround inside the side panels, marquee and deck, including the corners.
+  const bezelFace = 0.055
+  const centerY = 0.045
+  box(screen, dark, 1.19, 1.34, 0.23, 0, centerY, bezelFace - 0.115)
+  // One square-cornered rim behind the full, unobstructed display plane.
+  const width = 1.108
+  const height = 1.06
+  const rim = 0.014
+  box(screen, cyan, width + 2 * rim, height + 2 * rim, 0.01, 0, centerY, bezelFace + 0.005)
   const display = mat(0x06121b, 0x0c1525, {
     emissiveMap: s.texture(512, 512, waveform),
     roughness: 0.17,
     metalness: 0.22,
   })
   s.update((t, k, hover) => {
-    const intensity = hover === 'play' ? 1.65 + 0.35 * Math.sin(4 * t) : 1
+    const intensity = hover === 'arcade' ? 1.65 + 0.35 * Math.sin(4 * t) : 1
     display.emissive.setScalar(intensity * (1.52 - 0.48 * k))
   })
-  mesh(screen, new THREE.PlaneGeometry(0.972, 0.966), display, 0, -0.006, 0.069)
-  const contour = new THREE.Shape()
-  contour.moveTo(-0.411, 0.553)
-  contour.lineTo(0.411, 0.553)
-  contour.quadraticCurveTo(0.562, 0.553, 0.562, 0.4)
-  contour.lineTo(0.562, -0.439)
-  contour.quadraticCurveTo(0.562, -0.547, 0.454, -0.547)
-  contour.lineTo(-0.454, -0.547)
-  contour.quadraticCurveTo(-0.562, -0.547, -0.562, -0.439)
-  contour.lineTo(-0.562, 0.4)
-  contour.quadraticCurveTo(-0.562, 0.553, -0.411, 0.553)
-  const path = contour.getPoints(7).map((p) => [p.x, p.y, 0.095])
-  arcTube(s, screen, cyan, path, 0.019)
+  const crt = mesh(screen, new THREE.PlaneGeometry(width, height), display, 0, centerY, bezelFace + 0.012)
   for (const sign of [-1, 1]) {
-    glow(screen, 0x00edff, 0.39, 1.59, sign * 0.53, 0, 0.144, 0.69, 0)
     // Moulded T-strip follows the cut edge of the two solid side panels.
     const rail = [
       [0.37, 3.077],
@@ -670,7 +630,6 @@ function arcade(s, finishes) {
     )
     box(cabinet, metal, 0.032, 0.943, 0.037, sign * 0.653, 0.506, 0.604, 0.014)
   }
-  for (const y of [-0.545, 0.55]) glow(screen, 0x00edff, 1.5, 0.43, 0, y, 0.13, 0.62, 0)
   // The control panel slopes toward the player and projects clear of the CRT.
   const deck = s.group(cabinet, 0, 1.504, 0.736)
   deck.rotation.x = 0.182
@@ -681,20 +640,23 @@ function arcade(s, finishes) {
   for (let i = 0; i < 13; i++)
     box(deck, casing, 0.028, 0.116, 0.016, (i - 6) * 0.061, -0.144, 0.326).rotation.z = -0.32
   glow(deck, 0x00edff, 1.61, 0.32, 0, -0.036, 0.365, 0.5, 0)
-  cyl(deck, dark, 0.146, 0.15, 0.037, -0.274, 0.023, 0.051)
-  cyl(deck, metal, 0.093, 0.119, 0.028, -0.274, 0.054, 0.051)
-  cyl(deck, dark, 0.056, 0.089, 0.046, -0.274, 0.086, 0.051)
-  cyl(deck, metal, 0.029, 0.029, 0.199, -0.274, 0.154, 0.051)
-  s.ball(deck, red, 0.106, 0.106, 0.106, -0.274, 0.276, 0.051)
-  s.ball(deck, pink, 0.023, 0.02, 0.014, -0.236, 0.336, 0.124)
-  for (const [x, z] of [
-    [0.118, 0.112],
-    [0.356, 0.049],
+  const stick = s.group(deck, -0.274, 0, 0.154)
+  cyl(stick, dark, 0.135, 0.14, 0.037, 0, 0.023, 0)
+  cyl(stick, metal, 0.087, 0.11, 0.024, 0, 0.052, 0)
+  cyl(stick, dark, 0.048, 0.08, 0.036, 0, 0.08, 0)
+  for (const [x, z, tint] of [
+    [0.135, -0.004, 0xffc400],
+    [0.342, -0.024, 0xff2435],
+    [0.135, 0.191, 0x00d768],
+    [0.342, 0.171, 0x1474ff],
   ]) {
-    cyl(deck, dark, 0.111, 0.118, 0.055, x, 0.031, z)
-    cyl(deck, collar, 0.094, 0.097, 0.042, x, 0.078, z)
-    cyl(deck, cap, 0.081, 0.087, 0.022, x, 0.108, z)
-    glow(deck, 0x08ffff, 0.334, 0.192, x, 0.134, z, 0.63, 0)
+    const button = s.group(deck, x, 0.0055, z)
+    button.scale.setScalar(0.73)
+    const cap = mat(tint, tint, { roughness: 0.24, emissive: color(tint), emissiveIntensity: 0.46 })
+    cyl(button, dark, 0.103, 0.11, 0.035, 0, 0.0175, 0)
+    cyl(button, metal, 0.094, 0.098, 0.016, 0, 0.041, 0)
+    cyl(button, cap, 0.08, 0.086, 0.041, 0, 0.068, 0)
+    s.ball(button, cap, 0.08, 0.014, 0.08, 0, 0.088, 0)
   }
   // Screen-printed twin sweeps and a perforated service panel on the flank.
   const stripe = mat(0xc81035, 0xc83a19, { emissive: 0x420103, roughness: 0.39 })
@@ -713,7 +675,15 @@ function arcade(s, finishes) {
   }
   s.shadow(cabinet, 0, 0.009, 0, 2.53, 2.4, 0.85)
   batch(s, cabinet)
-  s.hit(cabinet, 'play')
+  s.hit(cabinet, 'arcade')
+
+  // Only the shaft and ball rotate. Keep them out of the static cabinet batch.
+  const lever = s.group(stick, 0, 0.084, 0)
+  cyl(lever, metal, 0.025, 0.025, 0.14, 0, 0.05, 0)
+  s.ball(lever, red, 0.088, 0.088, 0.088, 0, 0.146, 0)
+  s.ball(lever, pink, 0.017, 0.015, 0.011, 0.032, 0.196, 0.061)
+  lever.children.forEach((part) => { part.castShadow = false })
+  return { crt, lever }
 }
 
 export function createProps(s) {
@@ -724,6 +694,7 @@ export function createProps(s) {
     stem: s.mat(0x316d41, 0x444b15),
   }
   bookcase(s, finishes)
-  arcade(s, finishes)
+  const machine = arcade(s, finishes)
   planter(s, s.root, finishes, 3.57, 0, -0.22, false)
+  return machine
 }
