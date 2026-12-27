@@ -64,7 +64,7 @@ function key(event) {
           @focus="selected = index" @pointermove="index !== selected && select(index)" @click.stop="selected = index">
           <span aria-hidden="true">{{ selected === index ? '»' : '' }}</span>
           <strong>{{ name }}</strong>
-          <span v-if="note" class="note"># {{ note }}</span>
+          <span v-if="note" class="note"><span aria-hidden="true">#</span> {{ note }}</span>
         </a>
       </nav>
     </div>
@@ -84,6 +84,9 @@ function key(event) {
   grid-template-rows: auto minmax(0, 1fr);
   font-family: "Cascadia Mono", Consolas, "SFMono-Regular", "Microsoft YaHei", "PingFang SC", monospace;
 }
+.title, .output {
+  font-size: clamp(12px, 3.5cqw, 18px);
+}
 .title {
   display: flex;
   align-items: center;
@@ -92,7 +95,6 @@ function key(event) {
   min-height: max(34px, 10cqw);
   background: #151d2c;
   border-bottom: 1px solid #283349;
-  font-size: clamp(11px, 3.3cqw, 16px);
   font-weight: 600;
 }
 .title svg { width: 1.45em; }
@@ -102,31 +104,34 @@ function key(event) {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: #39455d transparent;
-  font-size: clamp(12px, 3.5cqw, 18px);
   line-height: 1.42;
   letter-spacing: -.015em;
   overflow-wrap: anywhere;
 }
 b { color: var(--mint); }
-.prompt { font-size: .96em; margin-bottom: .55em; }
+.prompt { margin-bottom: .55em; }
 code { font: inherit; color: #ffcf77; white-space: nowrap; }
 #project-question { font-weight: 600; }
-#project-hint { margin-left: .65em; color: var(--dim); font-size: .85em; }
+#project-hint { margin-left: .65em; color: var(--dim); }
 nav { margin: .4em -2cqw 0; }
 nav a {
   display: grid;
-  grid-template-columns: 1.15em 46% 1fr;
-  align-items: center;
+  grid-template-columns: 1.15em 38% minmax(0, 1fr);
+  align-items: first baseline;
   padding: .2em 1.75cqw;
   min-height: 26px;
   color: inherit;
   text-decoration: none;
 }
-nav a > :first-child { font-size: 1.28em; line-height: 1; }
 nav a[aria-current] { background: #133139; color: var(--mint); outline: none; }
-strong { font-weight: 500; }
+strong { font-weight: 500; padding-right: .5em; }
 [aria-current] strong { font-weight: 700; }
-.note { color: #89bba8; font-size: .88em; }
+.note {
+  display: grid;
+  grid-template-columns: 1.15em minmax(0, 1fr);
+  align-items: first baseline;
+  color: #89bba8;
+}
 @media (pointer: coarse) {
   nav a { min-height: 36px; }
 }
