@@ -1,43 +1,34 @@
 import { Quaternion, Vector3 } from 'three'
 
-const arrows = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'])
-
 export function createJoystick(lever) {
-  const held = new Set()
   const axis = new Vector3()
   const target = new Quaternion()
   let tapTime = 0
   let moving = false
+  let x = 0, z = 0
 
-  function input(event) {
-    if (!arrows.has(event.key)) return false
-    const down = event.type === 'keydown'
-    if (down && (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented)) return false
-    event.preventDefault()
-    if (down) {
-      if (event.repeat || held.has(event.key)) return false
-      held.add(event.key)
-    } else if (!held.delete(event.key)) return false
-
+  function input(held) {
     // In the deck's local frame +Y is upright and -Z points toward the screen.
-    const x = Number(held.has('ArrowRight')) - Number(held.has('ArrowLeft'))
-    const z = Number(held.has('ArrowDown')) - Number(held.has('ArrowUp'))
+    const dx = Number(held.has('right')) - Number(held.has('left'))
+    const dz = Number(held.has('down')) - Number(held.has('up'))
+    if (dx === x && dz === z) return
+    x = dx
+    z = dz
     if (x || z) {
       target.setFromAxisAngle(axis.set(z, 0, -x).normalize(), Math.PI / 6)
       // Make a short tap visible even if keyup arrives before the next render.
-      tapTime = down ? 0.085 : 0
-    } else if (held.size || tapTime <= 0) {
+      tapTime = 0.085
+    } else if (tapTime <= 0) {
       target.identity()
       tapTime = 0
     }
     moving = true
-    return true
   }
 
   function update(dt, reduced) {
     if (reduced) {
       tapTime = 0
-      if (!held.size) target.identity()
+      if (!x && !z) target.identity()
       lever.quaternion.copy(target)
       moving = false
       return
@@ -45,13 +36,13 @@ export function createJoystick(lever) {
     lever.quaternion.rotateTowards(target, dt * 8)
     if (tapTime > 0) {
       tapTime -= dt
-      if (tapTime <= 0 && !held.size) target.identity()
+      if (tapTime <= 0 && !x && !z) target.identity()
     }
     moving = tapTime > 0 || lever.quaternion.angleTo(target) > 0.0001
   }
 
   function reset() {
-    held.clear()
+    x = z = 0
     tapTime = 0
     moving = false
     target.identity()

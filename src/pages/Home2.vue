@@ -38,102 +38,7 @@
           scrollbars: { autoHide: 'scroll', theme: 'os-theme-light' },
         }"
       >
-        <Row
-          :projectName="'沃达丰移动端概念设计'"
-          :hightLights="'巴塞罗那电信展、ChatBot'"
-          :work="'UI、UE、动效'"
-          :company="'Huawei、Vodafone'"
-          :time="'2016'"
-          :url="'vodafone-conceptual-design'"
-        />
-        <Row
-          :projectName="'Agile Ul设计系统'"
-          :hightLights="'电信运营商中台、IF Design Award'"
-          :work="'UE'"
-          :company="'Huawei'"
-          :time="'2017'"
-          :url="'agile-ui'"
-        />
-        <Row
-          :projectName="'HKT 数字化改革'"
-          :hightLights="'动效、创意代码'"
-          :work="'UI、动效'"
-          :company="'Huawei、HKT'"
-          :time="'2017'"
-          :url="'HKT-motion-design'"
-        />
-        <Row
-          :projectName="'UI Lego'"
-          :hightLights="'可视化Web工具'"
-          :work="'UE'"
-          :company="'Huawei'"
-          :time="'2018'"
-          :url="'UI-Lego'"
-        />
-        <Row
-          :projectName="'iSlace 移动端体验升级'"
-          :hightLights="'MVP、协同办公'"
-          :work="'UE'"
-          :company="'Huawei'"
-          :time="'2019'"
-          :url="'islace-mobile'"
-        />
-        <Row
-          :projectName="'四格互联设计系统'"
-          :hightLights="'组件样式代码重构'"
-          :work="'UE、前端开发(CSS)'"
-          :company="'SEGI'"
-          :time="'2020 ~ 2022'"
-          :url="'segi-design-system'"
-        />
-        <Row
-          :projectName="'模板市场'"
-          :hightLights="'将设计稿转译成模板代码'"
-          :work="'UE、前端开发(CSS)'"
-          :company="'SEGI'"
-          :time="'2020 ~ 2022'"
-          :url="'segi-template-market'"
-        />
-        <Row
-          :projectName="'CMS 系统'"
-          :hightLights="'独立开发前后端、全栈设计'"
-          :work="'UE、前端开发'"
-          :company="'SEGI'"
-          :time="'2021'"
-          :url="'document-system'"
-        />
-        <Row
-          :projectName="'数据可视化平台'"
-          :hightLights="'数据大屏、低代码编辑器'"
-          :work="'UE、前端开发(cavans)'"
-          :company="'SEGI'"
-          :time="'2021 ~ 2022'"
-          :url="'visualized-data-platform'"
-        />
-        <Row
-          :projectName="'客用运载系统'"
-          :hightLights="'设计赋能产品'"
-          :work="'UE'"
-          :company="'SEGI'"
-          :time="'2021'"
-          :url="'IoT'"
-        />
-        <Row
-          :projectName="'重新设计算费中心'"
-          :hightLights="'设计赋能产品'"
-          :work="'UE'"
-          :company="'SEGI'"
-          :time="'2022'"
-          :url="'billing-center'"
-        />
-        <Row
-          :projectName="'Glaze Studio官网设计'"
-          :hightLights="'海外项目、网页全栈设计'"
-          :work="'全栈设计'"
-          :company="'私人、Glaze'"
-          :time="'2023'"
-          :url="'glaze'"
-        />
+        <Row v-for="{ cover, ...project } in projects" :key="project.url" v-bind="project" />
       </OverlayScrollbarsComponent>
       <div class="scroll-prompt">
         <div class="divider"></div>
@@ -182,23 +87,8 @@
 import { ref, onMounted } from "vue";
 // 引入 gsap
 import { gsap } from "gsap";
-// 引入图片像素化
-// import ImagePixel from "../hooks/ImagePixel";
-import image1 from "../assets/img/vodafone.jpg";
-import image2 from "../assets/img/agile-ui.jpg";
-import image3 from "../assets/img/HKT.png";
-import image4 from "../assets/img/ui-lego.png";
-import image5 from "../assets/img/iSlace.jpg";
-
-import image6 from "../assets/img/Design-system.png";
-import image7 from "../assets/img/Template-market.jpg";
-import image8 from "../assets/img/wordpress.jpg";
-import image9 from "../assets/img/dataview.jpg";
-import image10 from "../assets/img/Iot-cover.png";
-import image11 from "../assets/img/redesing.png";
-import image12 from "../assets/img/glaze.jpg";
-
 import Row from "../components/Row.vue";
+import { projects } from "../data/portfolio";
 import MySwiper from "../components/MySwiper.vue";
 
 import { OverlayScrollbarsComponent } from "overlayscrollbars-vue";
@@ -312,21 +202,6 @@ onMounted(() => {
 
   let imgIndex = 0;
 
-  const images = [
-    image1,
-    image2,
-    image3,
-    image4,
-    image5,
-    image6,
-    image7,
-    image8,
-    image9,
-    image10,
-    image11,
-    image12,
-  ];
-
   let imgArr = [];
 
   let mouse = {
@@ -345,9 +220,9 @@ onMounted(() => {
   });
 
   // 添加图片
-  images.forEach((image, index) => {
+  projects.forEach(({ cover }) => {
     let elImage = new Image(800);
-    elImage.src = image;
+    elImage.src = cover;
     elImage.classList.add("project-image");
     document.querySelector(".home").append(elImage);
     // document.body.append(elImage);

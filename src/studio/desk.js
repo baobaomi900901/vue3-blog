@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { batch } from './kit'
+import { createDrinks } from './drinks'
 import { createTabletPreview } from './tabletPreview'
 import { createPortfolioCover } from './portfolioCover'
 
@@ -64,7 +65,8 @@ function addMonitors(s, graphite, edge) {
   const monitors = {}
   const sockets = {}
   const bezel = polished(s, s.mat('#171328', '#1d1d25', { metalness: 0.57, roughness: 0.25 }), 0.23)
-  function display(name, x, y, reach, w, h, angle) {
+  const faceZ = 0.056
+  function display(name, x, y, w, h, angle, reach) {
     const screen = group(root, x, y, armZ + reach)
     screen.rotation.y = angle
     hit(screen, name)
@@ -79,7 +81,7 @@ function addMonitors(s, graphite, edge) {
       blending: THREE.NoBlending,
       fragmentShader: 'void main() { gl_FragColor = vec4(0.); }',
     })
-    const panel = mesh(screen, plane, surface, 0, 0.006, 0.056)
+    const panel = mesh(screen, plane, surface, 0, 0.006, faceZ)
     panel.castShadow = false
     monitors[name] = panel
     box(screen, basic('#78fdff', '#ffedad'), 0.029, 0.008, 0.005, w / 2 - 0.084, -h / 2 + 0.032, 0.054)
@@ -93,6 +95,7 @@ function addMonitors(s, graphite, edge) {
     cyl(stand, basic('#518ca6', '#eaa15c'), 0.12, 0.12, 0.017, 0, 0.164, 0)
     const length = x - standX
     const lift = 0.82
+    const mountDepth = reach - 0.045
     const cableX = name === 'work' ? length + 0.18 : codeGrommetX - standX
     cyl(stand, edge, 0.104, 0.104, 0.018, cableX, 0.01, grommetZ - armZ)
     cyl(stand, graphite, 0.081, 0.081, 0.021, cableX, 0.011, grommetZ - armZ)
@@ -118,7 +121,7 @@ function addMonitors(s, graphite, edge) {
         [cableX, 0, -0.31], [cableX - 0.08, 0.058, -0.26],
         ...channel.map(([dx, dy, dz]) => [dx + 0.043, dy, dz]),
         [length - 0.06, 1.025, -0.04], [length + 0.1, 1.015, 0.04],
-        [length + 0.11, 1.015, reach - 0.045],
+        [length + 0.11, 1.015, mountDepth],
       ], 0.016)
     }
     s.rod(stand, edge, [0, 0.19, 0], [length * 0.63, 0.765, 0], 0.033)
@@ -141,10 +144,17 @@ function addMonitors(s, graphite, edge) {
       cyl(stand, edge, 0.091, 0.091, 0.15, px, py, 0).rotation.x = Math.PI / 2
       cyl(stand, graphite, 0.038, 0.038, 0.17, px, py, 0).rotation.x = Math.PI / 2
     }
-    box(stand, graphite, 0.103, 0.1, 0.33, length, 0.33 + lift, 0.14)
+    box(stand, graphite, 0.103, 0.1, mountDepth + 0.025, length, 0.33 + lift, (mountDepth - 0.025) / 2)
   }
-  display('work', -0.46, 2.94, 0.35, 2.51, 1.45, -0.025)
-  display('play', 1.32, 2.95, 0.29, 0.94, 1.63, -0.25)
+  // Match depth at the adjacent bezels while turning the outer edge toward the viewer.
+  const mainAngle = -0.025
+  const codeAngle = mainAngle - THREE.MathUtils.degToRad(18)
+  const mainWidth = 2.51, codeWidth = 0.94
+  const mainReach = 0.35
+  const seamZ = mainReach + faceZ * Math.cos(mainAngle) - mainWidth / 2 * Math.sin(mainAngle)
+  const codeReach = seamZ - faceZ * Math.cos(codeAngle) - codeWidth / 2 * Math.sin(codeAngle)
+  display('work', -0.46, 2.94, mainWidth, 1.45, mainAngle, mainReach)
+  display('play', 1.32, 2.95, codeWidth, 1.63, codeAngle, codeReach)
   addMacStudio(s, sockets, graphite)
   return { monitors, cover: createPortfolioCover(s, monitors.work) }
 }
@@ -159,19 +169,47 @@ function roundedOutline(w, h, radius) {
   return shape
 }
 
+function addMacBase(s, mac, silver, black, height) {
+  // Tile staggered vents around the sloped intake so they filter down at room scale.
+  const vents = s.texture(128, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#171820'
+    for (let row = 0; row < 8; row++) {
+      for (let x = (row % 2) * 8; x <= w; x += 16) {
+        ctx.beginPath()
+        ctx.arc(x, row * 16 + 8, 5.6, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+  })
+  vents.wrapS = THREE.RepeatWrapping
+  vents.repeat.x = 40
+  const intake = s.mat('#c6ccdc', '#e0e1e4', { map: vents, metalness: 0.4, roughness: 0.48 })
+  const rim = 0.004
+  const radius = 0.319
+  const grille = new THREE.CylinderGeometry(0.366, radius, height - rim, 96, 1, true)
+  s.mesh(mac, grille, intake, 0, (height + rim) / 2, 0)
+  s.mesh(mac, new THREE.CircleGeometry(radius, 96).rotateX(Math.PI / 2), silver, 0, rim, 0)
+
+  // Only the rubber ring touches the desk. The centre plate sits just above it.
+  const ring = [[0.284, rim], [0.286, 0], [0.314, 0], [0.316, rim]]
+  s.mesh(mac, new THREE.LatheGeometry(ring.map(([r, y]) => new THREE.Vector2(r, y)), 96), black)
+}
+
 function addMacStudio(s, sockets, graphite) {
-  const { box, mesh, cyl } = s
+  const { box, mesh } = s
   const main = sockets.work.parent.position
-  const mac = s.group(s.root, main.x, 1.72, -0.83)
-  mac.scale.setScalar(0.84)
+  const mac = s.group(s.root, main.x, 1.72, -0.99)
+  mac.scale.setScalar(0.74)
   mac.name = 'Mac Studio'
   const silver = polished(s, s.mat('#c6ccdc', '#e0e1e4', { metalness: 0.48, roughness: 0.36 }), 0.12)
   const black = s.mat('#080910', '#101017', { roughness: 0.55 })
   const half = 0.42
   const top = 0.402
-  const foot = 0.023
-  s.shadow(mac, 0, 0.004, 0, 1.38, 1.38, 0.92)
-  cyl(mac, black, 0.383, 0.37, foot, 0, foot / 2, 0, 48)
+  const foot = 0.034
+  s.shadow(mac, 0, 0.001, 0, 1.38, 1.38, 0.92)
+  addMacBase(s, mac, silver, black, foot)
 
   // The aluminium shell has a broad radius in plan and a much finer lip at the top.
   const bevel = 0.006
@@ -221,7 +259,7 @@ function addMacStudio(s, sockets, graphite) {
   connect(sockets.play, 0.165, [
     [0.34, 0.095, -0.81], [0.72, 0.03, -1.01], [1.04, 0.063, -1.015],
     ...sockets.channel.map((point) => mac.worldToLocal(point).toArray()),
-    [1.98, 1.02, -0.695], [1.91, 0.735, -0.58],
+    [2.25, 1.158, -0.573], [2.17, 0.834, -0.442],
   ])
   batch(s, mac)
 }
@@ -262,8 +300,10 @@ function addScreenBar(s, monitor, graphite) {
   const cool = new THREE.Color('#dceaff').convertSRGBToLinear()
   const warm = new THREE.Color('#ffdfaa').convertSRGBToLinear()
 
-  const dial = hit(group(s.root, 0.265, 1.72, -0.485), 'bar')
-  dial.name = 'Light controller'
+  const controller = hit(group(s.root, 0.265, 1.72, -0.745), 'bar')
+  controller.name = 'Light controller'
+  const dial = group(controller)
+  dial.scale.setScalar(0.88)
   s.shadow(dial, 0, 0.004, 0, 0.61, 0.56, 0.88)
   cyl(dial, trim, 0.159, 0.153, 0.019, 0, 0.01, 0, 40)
   cyl(dial, graphite, 0.168, 0.165, 0.036, 0, 0.035, 0, 40)
@@ -275,7 +315,8 @@ function addScreenBar(s, monitor, graphite) {
   box(knob, lens, 0.012, 0.035, 0.005, 0, 0.107, 0.164)
   batch(s, knob)
   const pick = s.basic(0, 0, { transparent: true, opacity: 0, depthWrite: false, colorWrite: false })
-  cyl(dial, pick, 0.224, 0.224, 0.256, 0, 0.128, 0)
+  // Preserve the touch target as the visible dial gets smaller.
+  cyl(controller, pick, 0.224, 0.224, 0.256, 0, 0.128, 0)
   box(bar, pick, 2.07, 0.19, 0.16, 0, 0.118, 0.248)
 
   let enabled = true
@@ -288,7 +329,7 @@ function addScreenBar(s, monitor, graphite) {
     lens.color.copy(beam.color).multiplyScalar(0.085 + level * 3.1 + (hover === 'bar' ? 0.18 : 0))
     knob.rotation.y = THREE.MathUtils.lerp(-1.05, 0.52, level)
   })
-  return { dial, setEnabled(on) { enabled = on } }
+  return { dial: controller, setEnabled(on) { enabled = on } }
 }
 
 // HHKB Professional US layout in key units, including the two bottom-row blockers.
@@ -586,6 +627,34 @@ function sketch(ctx) {
   for (let i = 0; i < 24; i++) ctx.fillRect(273, 4 + 11.5 * i, 30, 6)
 }
 
+function latteArt(ctx) {
+  ctx.translate(128, 128)
+  const crema = ctx.createRadialGradient(0, 0, 0, 0, 0, 128)
+  crema.addColorStop(0, '#9e5228')
+  crema.addColorStop(0.78, '#b96830')
+  crema.addColorStop(0.93, '#e3a35d')
+  crema.addColorStop(1, '#633017')
+  ctx.fillStyle = crema
+  ctx.fillRect(-128, -128, 256, 256)
+
+  // A heart at the tip, paired milk folds and a narrow pull through the centre.
+  ctx.fillStyle = '#fff6d9'
+  ctx.fill(new Path2D('M0 -37 C-88 -84 -29 -116 0 -88 C29 -116 88 -84 0 -37'))
+  for (const side of [-1, 1]) {
+    ctx.save()
+    ctx.scale(side, 1)
+    for (const [y, width] of [[-8, 66], [23, 84], [53, 88], [80, 74]]) {
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.bezierCurveTo(width * 0.72, y - 3, width, y - 32, width, y - 60)
+      ctx.bezierCurveTo(width * 0.72, y - 35, 8, y - 41, 0, y)
+      ctx.fill()
+    }
+    ctx.restore()
+  }
+  ctx.fill(new Path2D('M-4 -58 Q-9 37 0 107 Q9 37 4 -58Z'))
+}
+
 function coffeeSteam(s, cup) {
   // A single translucent surface stays upright over the cup as the camera orbits.
   const steam = new THREE.ShaderMaterial({
@@ -667,15 +736,16 @@ function addIPad(s, desk, graphite, edge, map) {
 function addAccessories(s, graphite, edge, preview) {
   const { root, group, mesh, mat, basic, box, cyl, texture, shadow } = s
   const desk = group(root, 0, 1.72, 0)
-  const cup = group(desk, -1.55, 0, -0.139)
-  shadow(cup, 0, 0.003, 0, 0.54, 0.48)
+  const coaster = s.hit(group(desk, -1.55, 0, -0.139), 'drink')
+  const cup = group(coaster)
   const porcelain = polished(s, mat('#e6bcab', '#fff3d7', { roughness: 0.31 }), 0.21)
-  cyl(cup, graphite, 0.167, 0.165, 0.018, 0, 0.01, 0)
   cyl(cup, porcelain, 0.139, 0.127, 0.253, 0, 0.145, 0)
   mesh(cup, new THREE.TorusGeometry(0.132, 0.009, 8, 32), porcelain, 0, 0.271, 0).rotation.x = Math.PI / 2
-  cyl(cup, mat('#35160c'), 0.124, 0.124, 0.01, 0, 0.272, 0)
+  const latte = mat('#fff4e7', '#ffffff', { map: texture(256, 256, latteArt), roughness: 0.46 })
+  cyl(cup, latte, 0.124, 0.124, 0.01, 0, 0.272, 0, 48).rotation.y = Math.PI / 2 - 0.28
   coffeeSteam(s, cup)
   mesh(cup, new THREE.TorusGeometry(0.077, 0.018, 8, 20), porcelain, 0.146, 0.154, 0).scale.y = 1.14
+  const drinks = createDrinks(s, coaster, cup)
 
   const journal = group(desk, -2.42, 0, 0.152)
   journal.scale.set(1.15, 1, 1.26)
@@ -699,7 +769,7 @@ function addAccessories(s, graphite, edge, preview) {
   journal.add(binding)
   s.rod(journal, graphite, [0.37, 0.083, 0.23], [0.57, 0.083, -0.145], 0.018)
   s.rod(journal, edge, [0.57, 0.083, -0.145], [0.593, 0.083, -0.184], 0.013)
-  return { ipad: addIPad(s, desk, graphite, edge, preview) }
+  return { ipad: addIPad(s, desk, graphite, edge, preview), drinks }
 }
 
 function walnut(ctx, w, h) {
@@ -740,6 +810,7 @@ function addTable(s, graphite, edge) {
   box(root, graphite, 5.7, 0.185, 0.365, -0.4, 1.286, -1.47, 0.021)
   box(root, edge, 6.57, 0.015, 0.012, -0.4, 1.526, 0.629, 0.005)
   const brass = polished(s, mat('#ad6046', '#f4b157', { metalness: 0.58, roughness: 0.32 }), 0.34)
+  const footHeight = 0.102
   for (const side of [-1, 1]) {
     const x = -0.4 + side * 2.73
     box(root, graphite, 0.422, 0.165, 2.21, x, 1.343, -0.63, 0.019)
@@ -754,7 +825,10 @@ function addTable(s, graphite, edge) {
       box(leg, brass, 0.308, 0.035, 0.337, 0, -0.522, 0, 0.008)
       box(leg, graphite, 0.328, 0.212, 0.356, 0, 0.53, 0, 0.018)
       cyl(leg, brass, 0.044, 0.044, 0.029, 0, 0.53, 0.184, 8).rotation.x = Math.PI / 2
-      shadow(root, x + side * 0.126, 0.007, z, 1.06, 0.9, 0.88)
+      // Keep the foot level on the floor below the angled leg.
+      const footX = x + (leg.position.y - footHeight / 2) * Math.tan(leg.rotation.z)
+      box(root, graphite, 0.34, footHeight, 0.358, footX, footHeight / 2, z, 0.012)
+      shadow(root, footX, 0.007, z, 1.06, 0.9, 0.88)
     }
     for (const dx of [-0.11, 0.11]) {
       cyl(root, brass, 0.032, 0.032, 0.042, x + dx, 1.336, 0.481, 8).rotation.x = Math.PI / 2
@@ -808,6 +882,6 @@ export function createDesk(s, requestFrame) {
   const screenBar = addScreenBar(s, monitors.work, graphite)
   addKeyboard(s, graphite, edge)
   const desktopMouse = addMouse(s, graphite, edge)
-  const { ipad } = addAccessories(s, graphite, edge, createTabletPreview(s, requestFrame))
-  return { monitors, cover, desktopMouse, screenBar, ipad }
+  const { ipad, drinks } = addAccessories(s, graphite, edge, createTabletPreview(s, requestFrame))
+  return { monitors, cover, desktopMouse, screenBar, ipad, drinks }
 }

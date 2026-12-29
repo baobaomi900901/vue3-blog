@@ -3,7 +3,8 @@
     @pointerdown="closeWeather">
     <canvas
       ref="canvas"
-      aria-label="拖动环绕工作室，滚轮或双指缩放，点击主屏浏览作品集，点击竖屏、iPad 或游戏机查看对应屏幕，点击旋钮或灯条开关屏幕挂灯。"
+      :class="{ 'ipad-view': section === 'ipad', 'arcade-view': section === 'arcade' }"
+      aria-label="拖动环绕工作室，滚轮或双指缩放，点击桌上的杯子切换饮品，点击主屏浏览作品集，点击竖屏、iPad 或游戏机查看对应屏幕，点击旋钮或灯条开关屏幕挂灯。"
       @pointerdown="hint = false"
       @wheel.passive="hint = false"
     />
@@ -24,9 +25,12 @@
         <svg viewBox="0 0 24 24"><path :d="areas.play.icon" /></svg>
         创意代码
       </button>
-      <span v-else-if="section === 'arcade'" class="stick-hint">方向键控制摇杆 · 双键斜向</span>
+      <span v-else-if="section === 'arcade'" class="stick-hint">
+        <template v-if="quest?.review">判断需求是否合理　<b>J</b> 采纳　<b>K</b> 驳回　<b>I</b> 暂停</template>
+        <template v-else>← → 移动　↓ 蹲下　<b>J</b> 攻击 / 确认　<b>K</b> 跳跃　<b>L</b> 技能　<b>I</b> 暂停</template>
+      </span>
     </header>
-    <header v-else-if="!error && section !== 'ipad'">
+    <header v-else-if="showCornerControls && !error && section !== 'ipad'">
       <button class="signature" aria-label="返回工作室全景" @click="choose('reset')">
         <svg
           width="37"
@@ -93,8 +97,19 @@
     </button>
     <span v-show="hovered && hovered !== 'work' && !error" class="tag" ref="label">{{ names[hovered] }}</span>
 
+    <div ref="floorMenu" class="sr-only" lang="en" hidden>
+      <strong>Moby Tang</strong>
+      <p>Product Manager/UE/UI/Developer</p>
+      <button
+        v-for="(text, id) in floorLinks" :key="id" :data-target="id"
+        @focus="studio.highlightFloorLink(id)" @blur="studio.highlightFloorLink()" @click="choose(id)"
+      >{{ text }}</button>
+    </div>
+
+    <ArcadeControls v-if="section === 'arcade' && deck" :layout="deck" :state="quest" :send="studio.arcadeInput" />
     <MonitorGallery
       v-if="section === 'work' && screenSize"
+      :class="{ 'monitor-dark': darkMonitor }"
       :style="screenSize"
       @close="choose('reset')"
     />
@@ -102,7 +117,7 @@
       <CodeTerminal :focused="terminalReady" :projects="areas.play.links" @close="choose('reset')" />
     </div>
     <div ref="projection" v-show="projected === 'ipad'" class="projection" :inert="interactive ? null : ''">
-      <TabletProfile v-if="projected === 'ipad'" :focused="interactive" @close="choose('reset')" />
+      <TabletProfile v-if="projected === 'ipad'" :focused="interactive" />
     </div>
     <transition name="panel">
       <aside v-if="section === 'blog' || section === 'cat' || showCode" :key="section" :aria-label="info.title">
@@ -125,7 +140,7 @@
     </transition>
 
     <footer v-if="!error && !section">
-      <div class="instructions">
+      <div v-if="showCornerControls" class="instructions">
         <svg viewBox="0 0 24 24">
           <rect x="5" y="2" width="14" height="20" rx="7" />
           <path d="M12 6v4" />
@@ -143,8 +158,12 @@
           <svg viewBox="0 0 24 24"><path :d="item.icon" /></svg>
           {{ item.label }}
         </button>
+        <button :aria-label="'换一杯，当前饮品为' + drink" @click="choose('drink')">
+          <svg viewBox="0 0 24 24"><path d="M4 6h13v9a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4ZM17 8h2a3 3 0 0 1 0 6h-2M3 22h15" /></svg>
+          换一杯
+        </button>
       </nav>
-      <router-link class="classic" to="/home" target="_blank" rel="noopener">
+      <router-link v-if="showCornerControls" class="classic" to="/home" target="_blank" rel="noopener">
         浏览原首页
         <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></svg>
       </router-link>
@@ -153,14 +172,22 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute } from 'vue-router'
+import { monitorIsDark, watchDarkScheme } from '../studio/monitorTheme'
 import { createStudio } from '../studio/scene'
 import { github, uiautoma } from '../studio/tabletContent.js'
 import { beijingTime, watchWeather } from '../studio/weather'
 import MonitorGallery from '../studio/MonitorGallery.vue'
 import TabletProfile from '../studio/TabletProfile.vue'
 import CodeTerminal from '../studio/CodeTerminal.vue'
+import ArcadeControls from '../studio/quest/ArcadeControls.vue'
 
+const showCornerControls = false
+const floorLinks = { work: 'Portfolio', play: 'Projects', ipad: 'About me' }
+const floorMenu = ref(null)
+const deck = ref(null)
+const quest = ref(null)
 const areas = {
   work: {
     label: '作品集',
@@ -227,15 +254,22 @@ const hovered = ref(null),
   fullscreen = ref(false)
 const canFullscreen = document.fullscreenEnabled
 const info = computed(() => areas[section.value])
+const drink = ref('咖啡')
 const names = computed(() => ({
   ...Object.fromEntries(Object.entries(areas).map(([k, v]) => [k, v.label])),
   lamp: warm.value ? '切换到霓虹' : '切换到暖光',
   bar: barOn.value ? '关闭屏幕挂灯' : '打开屏幕挂灯',
   mouse: '移动鼠标',
+  drink: drink.value + ' · 换一杯',
+  straw: '弯折吸管',
   reset: '返回全景',
 }))
 const weatherPanel = ref(null)
 const screenSize = ref(null)
+const route = useRoute()
+const prefersDark = ref(false)
+const darkMonitor = computed(() => monitorIsDark(route.query.theme, prefersDark.value))
+let stopTheme
 const terminal = ref(null)
 const projection = ref(null)
 const projected = ref(null)
@@ -263,6 +297,10 @@ function stopWeather() {
 }
 function choose(id) {
   hint.value = false
+  if (id === 'drink') {
+    drink.value = studio.nextDrink()
+    return
+  }
   if (id === 'bar') {
     barOn.value = !barOn.value
     studio?.setScreenBar(barOn.value)
@@ -297,7 +335,7 @@ function key(e) {
     return
   }
   if (e.key === 'Escape' || e.key.toLowerCase() === 'r') choose('reset')
-  if (e.key.toLowerCase() === 'l') choose('lamp')
+  if (section.value !== 'arcade' && e.key.toLowerCase() === 'l') choose('lamp')
 }
 async function expand() {
   if (document.fullscreenElement) await document.exitFullscreen()
@@ -307,6 +345,8 @@ function syncFullscreen() {
   fullscreen.value = !!document.fullscreenElement
 }
 function fail() {
+  floorMenu.value.hidden = true
+  stopTheme?.()
   stopWeather()
   error.value = true
   projected.value = null
@@ -323,6 +363,9 @@ onMounted(() => {
       select: choose,
       point,
       terminal: terminal.value,
+      floorMenu: floorMenu.value,
+      showDeck: (layout) => { deck.value = layout },
+      showQuest: (state) => { quest.value = state },
       projection: projection.value,
       showPanel: (name, ready) => {
         projected.value = name
@@ -336,6 +379,8 @@ onMounted(() => {
       },
       failed: fail,
     })
+    stopTheme = watchDarkScheme(dark => { prefersDark.value = dark })
+    watch(darkMonitor, dark => studio.setMonitorDark(dark), { immediate: true })
     syncOutside()
     document.addEventListener('visibilitychange', syncOutside)
     weatherService = watchWeather((value) => {
@@ -349,6 +394,7 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => {
+  stopTheme?.()
   stopWeather()
   window.removeEventListener('keydown', key)
   document.removeEventListener('fullscreenchange', syncFullscreen)
@@ -363,7 +409,7 @@ onBeforeUnmount(() => {
   inset: 0;
   color: #fff;
   isolation: isolate;
-  background: #030409;
+  background: #000;
   overflow: hidden;
   user-select: none;
   font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', sans-serif;
@@ -392,9 +438,10 @@ canvas,
 canvas:active {
   cursor: grabbing !important;
 }
-.viewing canvas, .studio:has(.display-tools) canvas {
+.viewing canvas, .studio:has(.display-tools) canvas, .ipad-view {
   cursor: zoom-out !important;
 }
+.studio:has(.display-tools) canvas.arcade-view { cursor: pointer !important; }
 .display-tools {
   z-index: 1;
   top: max(10px, env(safe-area-inset-top));
@@ -406,7 +453,8 @@ canvas:active {
   border-radius: 8px;
   background: #0c0d16b8;
 }
-@media (pointer: coarse), (max-width: 400px) {
+.stick-hint b { color: #88faff; }
+@media (pointer: coarse), (max-width: 620px), (max-height: 530px) {
   .stick-hint { display: none; }
 }
 .viewing header {

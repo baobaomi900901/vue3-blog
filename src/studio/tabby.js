@@ -4,6 +4,13 @@ import * as THREE from 'three'
 // including the parts with a solid vertex colour (ears, muzzle and whiskers).
 export const coat = { face: 1, body: 2, leg: 3, tail: 4, short: 5 }
 
+// Three r134 samples the boundary between morph texture rows in WebGL2.
+// Centre both axes so the vertices of a tuft never come from another row.
+const morphPars = THREE.ShaderChunk.morphtarget_pars_vertex.replace(
+  'y / morphTargetsTextureSize.y',
+  '(y + 0.5) / morphTargetsTextureSize.y'
+)
+
 const pattern = `
   varying vec3 localPos;
   varying vec2 coatUV;
@@ -56,6 +63,13 @@ const pattern = `
       marks*=smoothstep(.204,.321,ends);
       float bib=smoothstep(.122,.328,p.z)*(1.-smoothstep(.084,.202,abs(p.x)));
       base=mix(ginger,honey,clamp(bib+.44*(1.-smoothstep(.04,.18,p.y)),0.,1.));
+      // Toe markings stay on the flank as the paw folds underneath.
+      float paw=(1.-smoothstep(.085,.127,p.y))*smoothstep(.052,.145,p.z);
+      float toes=abs(abs(p.x)-.222);
+      base=mix(base,honey,paw);
+      float tip=paw*smoothstep(.11,.176,p.z);
+      base=mix(base,milk,.27*tip);
+      base*=1.-.42*band(toes-.022,.01)*tip;
       marks*=1.-bib;
       base*=1.-.31*smoothstep(.535,.72,p.y);
     } else if(region<3.5){
@@ -100,10 +114,16 @@ function furTexture(s) {
 export function tabbyFur(s, warmth) {
   const map = furTexture(s)
   const jaw = new THREE.Vector3()
-  return { base: finish(s, warmth, map, false, jaw), strands: finish(s, warmth, map, true, jaw), jaw }
+  const puff = { value: 0 }
+  return {
+    base: finish(s, warmth, map, false, jaw, puff),
+    strands: finish(s, warmth, map, true, jaw, puff),
+    jaw,
+    puff,
+  }
 }
 
-function finish(s, warmth, hairs, strands, jaw) {
+function finish(s, warmth, hairs, strands, jaw, puff) {
   const mat = s.mat(0xfff3ee, 0xffefdf, {
     vertexColors: true,
     roughness: 0.93,
@@ -113,6 +133,7 @@ function finish(s, warmth, hairs, strands, jaw) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.warmth = warmth
     shader.uniforms.jaw = { value: jaw }
+    shader.uniforms.tailPuff = puff
     shader.uniforms.hairs = { value: hairs }
     shader.vertexShader =
       `
@@ -123,8 +144,10 @@ function finish(s, warmth, hairs, strands, jaw) {
       varying float region;
       varying float underChin;
       uniform vec3 jaw;
+      uniform float tailPuff;
     ` +
       shader.vertexShader
+        .replace('#include <morphtarget_pars_vertex>', morphPars)
         .replace(
           '#include <begin_vertex>',
           `
@@ -132,12 +155,26 @@ function finish(s, warmth, hairs, strands, jaw) {
       localPos=${strands ? 'rootPoint' : 'position'};
       coatUV=uv;
       region=coatPart;
+      #ifdef USE_SKINNING
+        // Lift the undercoat and fan the tips out before the tail bends.
+        float loft = tailPuff * smoothstep(.08,.36,uv.x);
+        transformed += normal * loft * .024;
+        ${strands ? `
+          vec3 strand = position - rootPoint;
+          float tip = smoothstep(.004,.016,length(strand));
+          transformed += loft * mix(strand * .85, normal * (1.3 * length(strand)), tip);
+        ` : ''}
+      #endif
     `
         )
         .replace(
           '#include <morphtarget_vertex>',
           `
         #include <morphtarget_vertex>
+        // Keep the cushion shadow at the feet as the haunches lift.
+        #if defined(USE_MORPHTARGETS) && defined(USE_COLOR)
+          vColor.rgb *= .51 + .49 * smoothstep(.003, .079, transformed.y);
+        #endif
         // Compress fur beneath the moving jaw in both the surface and
         // strand meshes, after resolving the current body pose.
         underChin=0.;

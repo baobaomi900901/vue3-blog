@@ -7,7 +7,13 @@ import { createRoom, lightRoom } from './room'
 import { createProps } from './props'
 import { createDesk } from './desk'
 import { createCat } from './cat'
-import { createJoystick } from './joystick'
+import { createArcade } from './quest/arcade'
+import { createFloorMenu } from './floorMenu'
+
+// Wide room view, with a longer lens for the displays and portrait close-ups.
+const roomFov = 75
+const detailFov = 29
+const halfFrustum = fov => Math.tan(T.MathUtils.degToRad(fov / 2))
 
 const views = {
   // Look-at point, camera offset and width to keep in frame on a portrait display.
@@ -15,10 +21,11 @@ const views = {
   blog: [[-4.88, 2.57, -0.93], [1.79, 0.68, 10.65], 3.4],
 }
 
-export function createStudio(canvas, { initialWarm = true, select, point, hover, screen, terminal, projection, showPanel, failed }) {
+export function createStudio(canvas, { initialWarm = true, select, point, hover, screen, terminal, projection, floorMenu, showPanel, showDeck, showQuest, failed }) {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  let darkMonitor = false
   const scene = new T.Scene()
-  scene.background = new T.Color(0x030409).convertSRGBToLinear()
+  scene.background = new T.Color(0x000000)
   const root = new T.Group()
   scene.add(root)
   const kit = createKit(root)
@@ -34,7 +41,7 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
   renderer.shadowMap.type = T.PCFSoftShadowMap
   renderer.shadowMap.autoUpdate = false
   renderer.shadowMap.needsUpdate = true
-  const camera = new T.PerspectiveCamera(29, 1, 0.23, 180)
+  const camera = new T.PerspectiveCamera(roomFov, 1, 0.23, 180)
   const environment = studioReflections(renderer)
   scene.environment = environment.texture
   const effects = createLightingPass(renderer, camera)
@@ -42,28 +49,31 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
   controls.enablePan = false
   controls.enableDamping = !reduced
   controls.dampingFactor = 0.1
-  controls.rotateSpeed = 0.49
-  controls.zoomSpeed = 0.64
+  controls.rotateSpeed = 1.2
+  controls.zoomSpeed = 0.8
   controls.minAzimuthAngle = -0.87
   controls.maxAzimuthAngle = 0.85
-  controls.minPolarAngle = 0.87
+  controls.minPolarAngle = Math.PI * 0.2
   controls.maxPolarAngle = 1.536
   const setOutside = createRoom(kit)
   const { key, sources } = lightRoom(kit)
-  const { crt, lever } = createProps(kit)
-  const joystick = createJoystick(lever)
-  const { monitors, cover, desktopMouse, screenBar, ipad } = createDesk(kit, requestFrame)
+  const machine = createProps(kit)
+  const arcade = createArcade(machine, { reduced, select, requestFrame, showDeck, showQuest })
+  const { monitors, cover, desktopMouse, screenBar, ipad, drinks } = createDesk(kit, requestFrame)
   // Maximum viewport fractions for the screen; leave room for the arcade controls.
   const displays = {
     work: { panel: monitors.work, w: 0.954, h: 0.9 },
     play: { panel: monitors.play, w: 0.94, h: 0.93, element: terminal },
     ipad: { panel: ipad, w: 0.87, h: 0.8, element: projection },
-    arcade: { panel: crt, w: 0.78, h: 0.65 },
+    arcade: { panel: machine.crt, w: 0.87, h: 0.65 },
   }
   const cat = createCat(kit, camera, canvas, reduced, requestFrame)
+  const menu = createFloorMenu(kit, floorMenu, requestFrame)
   const indirect = renderer.capabilities.isWebGL2 ? indirectLighting(kit, sources) : null
 
   const surfaces = []
+  // A pointer event may arrive before the first render updates world transforms.
+  root.updateMatrixWorld()
   root.traverse((obj) => {
     if (obj.isMesh && obj.material.map !== kit.spot) surfaces.push(obj)
   })
@@ -98,7 +108,8 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     if (hovered === action) return
     hovered = action
     canvas.style.cursor = action ? 'pointer' : 'grab'
-    hover(action === 'catHead' || (action === 'cat' && active === 'cat') ? null : action)
+    menu.highlight(action?.floor)
+    hover(action?.floor || action === 'catHead' || (action === 'cat' && active === 'cat') ? null : action)
   }
   const panelMatrix = new T.Matrix4()
   let projected = null
@@ -139,6 +150,8 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     element.style.transform = `translate(-50%, -50%) matrix3d(${m.join(',')})`
   }
   function projectPanel() {
+    menu.plane.visible = !active && !travel
+    floorMenu.hidden = !menu.plane.visible
     placePanel(displays.play)
     if (!travel) {
       projected = displays[active]?.element ? active : null
@@ -158,8 +171,10 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     showPanel(projected, !!projected && !travel)
   }
   function pose(name) {
-    const target = new T.Vector3(-0.145, 2.35, 0)
-    const offset = new T.Vector3(-0.285, 0.139, 1).normalize().multiplyScalar(distance)
+    const fov = name ? detailFov : roomFov
+    const target = new T.Vector3(-0.4, 1.45, 0.35)
+    // 27° above the floor and 14° to the left of the desk.
+    const offset = new T.Vector3().setFromSphericalCoords(distance, T.MathUtils.degToRad(63), T.MathUtils.degToRad(-14))
     let slide = 0,
       rise = 0
     if (displays[name]) {
@@ -175,28 +190,32 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
         rise = 0.065
       }
       const pixels = displayScale(displays[name], size)
-      offset.setLength(height / (2 * pixels * Math.tan(T.MathUtils.degToRad(camera.fov / 2))))
+      offset.setLength(height / (2 * pixels * halfFrustum(fov)))
     } else if (name) {
       const [center, direction, framing] = views[name]
       target.fromArray(center)
       offset.fromArray(direction)
-      const fit = framing / (2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2)) * camera.aspect)
+      const fit = framing / (2 * halfFrustum(fov) * camera.aspect)
       offset.setLength(Math.max(offset.length() * (narrow ? 1.62 : 0.966), fit))
       if (narrow) rise = 0.167
       else slide = Math.min(0.234, 195 / width)
     }
-    return { eye: offset.add(target), target, slide, rise }
+    return { eye: offset.add(target), target, slide, rise, fov }
   }
   function alignScreen() {
-    if (active !== 'work') return
-    const { panel } = displays[active]
+    if (active !== 'work' && active !== 'arcade') return
     camera.updateMatrixWorld()
+    if (active === 'arcade') return arcade.align(camera, width, height)
+    const { panel } = displays[active]
     const corner = panel.localToWorld(panel.geometry.boundingBox.max.clone()).project(camera)
     screen({ width: corner.x * width + 'px', height: corner.y * height + 'px' })
   }
-  function applyOffset() {
+  function applyLens(fov) {
+    const changed = camera.fov !== fov
+    camera.fov = fov
     if (shift || lift) camera.setViewOffset(width, height, width * shift, height * lift, width, height)
     else if (camera.view?.enabled) camera.clearViewOffset()
+    else if (changed) camera.updateProjectionMatrix()
   }
   function jumpTo(view) {
     camera.position.copy(view.eye)
@@ -204,7 +223,7 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     controls.target.copy(view.target)
     shift = view.slide
     lift = view.rise
-    applyOffset()
+    applyLens(view.fov)
   }
   const maxPixels = effects?.type === T.HalfFloatType ? 2450000 : 3200000
   const minPixels = 1050000
@@ -251,11 +270,11 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     camera.aspect = width / height
     camera.clearViewOffset()
     camera.updateProjectionMatrix()
-    const tangent = Math.tan(T.MathUtils.degToRad(camera.fov / 2))
-    // Bound the room by both dimensions. Space at the bottom is reserved for the menu.
-    distance = Math.max(8.85, (narrow ? 13.32 : 13.67) / camera.aspect) / (2 * tangent)
-    controls.minDistance = distance * (narrow ? 0.32 : 0.52)
-    controls.maxDistance = distance * 1.44
+    // Fit both side walls on portrait screens, even when resizing in a close-up.
+    distance = Math.max(8.55, 10 / camera.aspect)
+    menu.resize(width, height, height / (2 * halfFrustum(roomFov) * distance))
+    controls.minDistance = Math.max(5.55, distance * 0.32)
+    controls.maxDistance = Math.max(16, distance * 1.44)
     travel = null
     jumpTo(pose(active))
     controls.enabled = !active
@@ -267,14 +286,14 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
   }
   function focus(name) {
     cancel()
-    joystick.reset()
+    if (active === 'arcade' || name === 'arcade') arcade.focus(name === 'arcade')
     if (active === 'work') screen(null)
     active = name
     drag = null
     controls.enabled = false
     const end = pose(name)
     if (displays[name]?.element) projected = name
-    const start = { eye: camera.position.clone(), target: controls.target.clone(), slide: shift, rise: lift }
+    const start = { eye: camera.position.clone(), target: controls.target.clone(), slide: shift, rise: lift, fov: camera.fov }
     // Clear residual drag inertia so it cannot rotate the camera after a reset.
     controls.enableDamping = false
     controls.update()
@@ -297,25 +316,34 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     camera.lookAt(controls.target)
     shift = T.MathUtils.lerp(start.slide, end.slide, k)
     lift = T.MathUtils.lerp(start.rise, end.rise, k)
-    applyOffset()
+    applyLens(T.MathUtils.lerp(start.fov, end.fov, k))
     if (u >= 1) {
       travel = null
       controls.enabled = !active
       alignScreen()
     }
   }
-  function pick(e, ripple = false) {
-    if (displays[active]) return null
+  function aim(e) {
     const rect = canvas.getBoundingClientRect()
     mouse.set(((e.clientX - rect.left) / rect.width) * 2 - 1, 1 - ((e.clientY - rect.top) / rect.height) * 2)
     ray.setFromCamera(mouse, camera)
+  }
+  function pick(e, ripple = false) {
+    if (displays[active]) return null
+    aim(e)
     // Only the first visible surface (or an intentional hit area) can be selected.
     const hits = ray.intersectObjects(surfaces, false)
     for (const { object, uv } of hits) {
+      if (object === menu.plane && object.visible) return menu.pick(uv)
       if (ripple && object === monitors.work) cover.ripple(uv)
-      let o = object
-      while (o && !o.userData.action) o = o.parent
-      if (o) return o.userData.action
+      // A nested target (the straw) can belong to a hidden drink.
+      let o = object, action
+      while (o && o.visible) {
+        if (!action) action = o.userData.action
+        o = o.parent
+      }
+      if (o && !o.visible) continue
+      if (action) return action
       if (!object.material.transparent) return null
     }
     return null
@@ -331,6 +359,7 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
   }
   function move(e) {
     if (drag && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 6) drag = null
+    if (active === 'arcade') return
     if (e.buttons || e.pointerType === 'touch') return
     pointer = { clientX: e.clientX, clientY: e.clientY }
     pendingHover = true
@@ -346,11 +375,22 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     drag = null
     if (!from || e.pointerId !== from.id || travel || Math.hypot(e.clientX - from.x, e.clientY - from.y) > 6)
       return
+    if (active === 'arcade') {
+      aim(e)
+      arcade.tap(ray)
+      return
+    }
     const action = pick(e)
     if (action === 'mouse') {
       desktopMouse.nudge()
       requestFrame()
-    } else if (action) select(action === 'catHead' ? 'cat' : action)
+    } else if (action === 'drink' || action === 'straw') {
+      if (action === 'straw') {
+        drinks.bendStraw()
+        requestFrame()
+      } else select(action)
+      if (e.pointerType === 'mouse') move(e)
+    } else if (action) select(action.floor || (action === 'catHead' ? 'cat' : action))
     else if (active) select('reset')
   }
   function cancel() {
@@ -361,10 +401,10 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     requestFrame()
   }
   function steer(event) {
-    if (active === 'arcade' && joystick.input(event)) requestFrame()
+    if (active === 'arcade' && !travel) arcade.key(event)
   }
   function blur() {
-    joystick.reset()
+    if (active === 'arcade') arcade.blur()
     cancel()
   }
   function requestFrame() {
@@ -380,7 +420,7 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
   function loop(now) {
     raf = null
     if (disposed || document.hidden) return
-    const changing = travel || goal !== value || moving || drag || pendingHover || joystick.moving || hovered === 'catHead'
+    const changing = travel || goal !== value || moving || drag || pendingHover || arcade.moving || drinks.moving || hovered === 'catHead'
     if (now - drawn < (changing ? 1000 / 65 : 1000 / 31)) return requestFrame()
     updateResolution(now)
     const cameraMoved = moving
@@ -391,18 +431,23 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     time += dt
     const inTransit = !!travel
     moveCamera(dt)
-    if (joystick.moving) joystick.update(dt, reduced)
+    if (active === 'arcade' && !travel) arcade.update(dt)
     value += T.MathUtils.clamp(goal - value, -dt * 1.35, dt * 1.35)
     const k = value * value * (3 - 2 * value)
     camera.updateMatrixWorld()
     if (inTransit || cameraMoved || moving) projectPanel()
-    cover.update(dt, active === 'work', reduced)
+    cover.update(dt, active === 'work', reduced, darkMonitor)
     const moved = pendingHover
     if (desktopMouse.update(reduced ? 1 : dt) && pointer) pendingHover = true
+    if (drinks.moving) {
+      drinks.update(reduced ? 1 : dt)
+      renderer.shadowMap.needsUpdate = true
+      if (!drinks.moving && pointer) pendingHover = true
+    }
     if (pendingHover && !travel) refreshHover(moved)
     pendingHover = false
     const wasReady = cat.ready
-    const animating = cat.update(dt, hovered === 'catHead')
+    const animating = cat.update(dt, hovered === 'catHead', active === 'cat')
     // A stationary cursor can end up over a different object after waking
     // or zooming in. Recheck once when the pose or camera settles.
     if (!travel && (inTransit || (!wasReady && cat.ready))) {
@@ -416,10 +461,10 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     point('lamp', ((clip.x + 1) * width) / 2, ((1 - clip.y) * height) / 2)
     if (staticDisplay && !travel && goal === value) return
     // With reduced motion the clock, pointer and controls wake a still scene on demand.
-    if (!reduced || animating || travel || moving || joystick.moving || cover.moving) requestFrame()
+    if (!reduced || animating || travel || moving || arcade.moving || cover.moving) requestFrame()
   }
   function visibility() {
-    joystick.reset()
+    if (active === 'arcade') arcade.blur()
     stop()
     requestFrame()
   }
@@ -446,6 +491,16 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
   visibility()
   return {
     focus,
+    arcadeInput: arcade.input,
+    highlightFloorLink: menu.highlight,
+    setMonitorDark(dark) {
+      darkMonitor = dark
+      requestFrame()
+    },
+    nextDrink() {
+      requestFrame()
+      return drinks.next()
+    },
     setOutside(outside) {
       if (setOutside(outside)) requestFrame()
     },

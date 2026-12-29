@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { createCatAudio } from './catAudio'
 
 const { clamp, smoothstep, lerp } = T.MathUtils
 
@@ -91,17 +92,17 @@ function createNuzzle(reduced) {
   }
 }
 
-// The head rotates around the top of the spine. The projection uses the
-// current camera offset too, so the cat looks at the pointer in close-up.
+// The head rotates around the top of the spine.
 export function animateCat(
   camera,
   canvas,
   reduced,
-  { cat, trunk, paws, head, jaw, eyes, tail, tufts, bubble, hearts, expression, requestFrame }
+  { cat, trunk, paws, head, jaw, puff, eyes, tail, tufts, bubble, hearts, expression, requestFrame }
 ) {
   const input = watchPointer(canvas, requestFrame)
   const mouse = input.pointer
   const nuzzle = createNuzzle(reduced)
+  const audio = createCatAudio()
   const upright = head.position.clone()
   const resting = new T.Vector3(0.027, 0.299, 0.248)
   const reaching = new T.Vector3(0.018, 0.315, 0.279)
@@ -116,7 +117,7 @@ export function animateCat(
     tailTime = 0,
     ready = true,
     pause = 0
-  function update(dt, onHead = false) {
+  function update(dt, onHead = false, focused = false) {
     const awake = input.awake()
     pause = awake ? 0 : pause + dt
     const rest = pause > 0.24
@@ -135,9 +136,15 @@ export function animateCat(
     const alert = 1 - smoothstep(sleep, 0.03, 0.82)
     const lift = smoothstep(wake, 0.04, 0.81)
     const stretch = smoothstep(wake, 0.83, 1.94) * (1 - smoothstep(wake, 2.24, 3.42))
+    puff.value = smoothstep(wake, 1.75, 1.99) * (1 - smoothstep(wake, 2.07, 2.68))
     const reach = smoothstep(wake, 0.55, 1.67) * (1 - smoothstep(wake, 2.45, 3.54))
-    const yawn = smoothstep(wake, 0.68, 1.48) * (1 - smoothstep(wake, 1.76, 2.34))
-    expression(yawn, 0.72 * earFlick(wake - 2.16), earFlick(wake - 2.04))
+    const yawnStart = 0.68
+    const opening = smoothstep(wake, yawnStart, 1.48)
+    const yawn = opening * (1 - smoothstep(wake, 1.76, 2.34))
+    // Relax the jaw as the head comes up, then close just after the paws settle.
+    const mouth = opening * (1 - 0.58 * smoothstep(wake, 1.8, 3.28)) * (1 - smoothstep(wake, 3.56, 3.86))
+    expression(mouth, 0.72 * earFlick(wake - 2.16), earFlick(wake - 2.04))
+    audio.syncYawn(wake - yawnStart, mouth)
     if (!reduced) time += dt
     // Longer exhale, with the chin resting almost still against the paws.
     const phase = 1.59 * time
@@ -158,7 +165,9 @@ export function animateCat(
     const projectedHeight = (canvas.height * camera.projectionMatrix.elements[5]) / (2 * distance)
     for (const tuft of tufts) tuft.visible = projectedHeight > 46
     screen.copy(pos).project(camera)
-    const tracking = mouse.known && screen.z < 1
+    // In close-up, keep looking at the camera but still respond to petting.
+    const hasPointer = mouse.known && screen.z < 1
+    const tracking = hasPointer && !focused
     const dx = tracking ? Math.tanh((mouse.x - screen.x) * camera.aspect * 1.13) : 0
     const dy = tracking ? Math.tanh((mouse.y - screen.y) * 1.46) : 0
     const azimuth = Math.atan2(camera.position.x - pos.x, camera.position.z - pos.z)
@@ -171,7 +180,7 @@ export function animateCat(
     // The scene rechecks the pointer against the upright head after this frame.
     const wasReady = ready
     ready = sleep === 0 && wake < 0
-    const contact = awake && wasReady && ready && onHead && tracking
+    const contact = awake && wasReady && ready && onHead && hasPointer
     // Measure across the unshifted head, so leaning into the hand cannot
     // flip the chosen cheek. Keep a small neutral strip between the eyes.
     const radius =
@@ -197,6 +206,8 @@ export function animateCat(
     head.position.x += 0.061 * lean * Math.cos(lateral)
     head.position.z -= 0.061 * lean * Math.sin(lateral)
     const showingHearts = hearts(dt, start, head)
+    // Repeated hearts during a single stroke share the same purr.
+    if (!contact || (start && showingHearts)) audio.setPurr(contact, sleep === 1 && wake < 0)
     jaw.set(0, -0.107, 0.167).applyQuaternion(head.quaternion).add(head.position)
     // Small eye movements lead the slower turn of the neck.
     eyes.gaze.value.x = lerp(
@@ -226,6 +237,7 @@ export function animateCat(
     },
     update,
     dispose() {
+      audio.dispose()
       input.dispose()
       tail.dispose()
     },
@@ -248,16 +260,6 @@ function tailPoses(bones) {
     [0.226, 0.08, 0.262],
     [0.158, 0.08, 0.309],
   ])
-  const arch = path([
-    [0, 0, 0],
-    [0.144, 0.052, 0.036],
-    [0.287, 0.144, 0.126],
-    [0.349, 0.306, 0.252],
-    [0.316, 0.469, 0.392],
-    [0.212, 0.536, 0.483],
-    [0.094, 0.501, 0.524],
-    [0.033, 0.376, 0.546],
-  ])
   function pose(direction) {
     let parent = new T.Quaternion()
     return bones.slice(1).map((bone, i) => {
@@ -271,7 +273,11 @@ function tailPoses(bones) {
   return {
     raised: pose((axis, i) => new T.Vector3(axis.x, 0.082 + 0.071 * Math.cos(i * 0.44), axis.z)),
     wrapped: pose((_, i) => curled[i + 1].clone().sub(curled[i])),
-    arched: pose((_, i) => arch[i + 1].clone().sub(arch[i])),
+    // Clear the rump with the first three segments, then point straight up.
+    upright: pose((_, i) => {
+      const bend = 1 - smoothstep(i, 0, 3)
+      return new T.Vector3(0.94 * bend, 1 - 0.67 * bend, -0.33 * bend)
+    }),
   }
 }
 
@@ -355,10 +361,9 @@ export function rigTail(parent, geometry, material, curve) {
       )
       const joint = bones[i]
       joint.quaternion.slerp(poses.raised[i], lift).slerp(poses.wrapped[i], wrap)
-      // Arch the tail from the hips as the front paws reach forward.
       if (stretch) {
-        joint.quaternion.slerp(poses.arched[i], stretch)
-        joint.rotateZ(0.044 * u * stretch * wave)
+        joint.quaternion.slerp(poses.upright[i], smoothstep(stretch, 0, 0.94))
+        joint.rotateZ(0.027 * smoothstep(u, 0.58, 1) * stretch * wave)
       }
       // Deflect inward swings along the edge of the stool.
       orientation.multiply(joint.quaternion)

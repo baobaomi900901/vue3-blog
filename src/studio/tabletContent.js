@@ -76,18 +76,17 @@ export const experience = [
     detail: '我参与了设计系统与模板市场的建设，也重新设计了计费流程。',
   },
   {
-    title: 'Huawei 2012 Labs',
+    title: '华为',
     year: '2016',
-    role: 'Interaction & motion design',
-    summary: 'Four years with the UCD innovation team.',
-    detail: 'I worked on interaction flows and motion studies, exploring how transitions can explain an interface.',
+    role: '交互与动效设计',
+    summary: '服务于 UCD 设计二部用户创新团队，负责华为在 2016、2017、2018 年巴展（MWC）上的电信创新项目设计。',
+    detail: '我通过制作交互原型，探索如何用转场动画帮助用户理解界面变化。',
   },
   {
-    title: 'In-car navigation',
+    title: '远峰科技',
     year: '2012',
-    role: 'GUI design',
-    summary: 'My first design role after studying comics.',
-    detail: 'I designed navigation interfaces before moving into web animation and interaction design.',
+    role: '图形界面设计',
+    summary: '负责汽车相关的软件界面设计。',
   },
 ]
 

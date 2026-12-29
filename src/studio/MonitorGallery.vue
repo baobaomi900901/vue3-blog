@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { images } from '../hooks/images'
+import { projects } from '../data/portfolio'
+import { useCoverPreview } from './useCoverPreview'
 import Glaze from '../contents/Glaze.md'
 import Billing from '../contents/contentNew06.md'
 import Transit from '../contents/contentNew05.md'
@@ -15,27 +16,50 @@ import Agile from '../contents/contentOld02.md'
 import Vodafone from '../contents/contentOld01.md'
 
 const emit = defineEmits(['close'])
-const works = [
-  ['Glaze Studio 官网设计', '2023', images.image12, Glaze],
-  ['重新设计算费中心', '2022', images.image11, Billing],
-  ['数据可视化平台', '2022', images.image9, DataView],
-  ['四格互联设计系统', '2022', images.image6, Segi],
-  ['模板市场', '2022', images.image7, Templates],
-  ['客用运载监测系统', '2021', images.image10, Transit],
-  ['CMS 系统', '2021', images.image8, CMS],
-  ['iSlace 移动端体验升级', '2019', images.image5, ISlace],
-  ['UI Lego', '2018', images.image4, Lego],
-  ['HKT 数字化改革', '2017', images.image3, Hkt],
-  ['Agile UI 设计系统', '2017', images.image2, Agile],
-  ['沃达丰移动端概念设计', '2016', images.image1, Vodafone],
-].map(([title, year, cover, story]) => ({ title, year, cover, story }))
-
-const index = ref(0)
-const current = computed(() => works[index.value])
-const reading = ref(false)
+const stories = {
+  'vodafone-conceptual-design': Vodafone,
+  'agile-ui': Agile,
+  'HKT-motion-design': Hkt,
+  'UI-Lego': Lego,
+  'islace-mobile': ISlace,
+  'segi-design-system': Segi,
+  'segi-template-market': Templates,
+  'document-system': CMS,
+  'visualized-data-platform': DataView,
+  IoT: Transit,
+  'billing-center': Billing,
+  glaze: Glaze,
+}
+const roles = ['UI', 'UE', '动效', '前端', '全栈']
+const selectedRoles = ref([])
+const filterOpen = ref(false)
+const roleFilter = ref(null)
+const filterTrigger = ref(null)
+const newestFirst = ref(true)
+// For ranges such as "2020 ~ 2022", compare the end year before the start year.
+const recent = [...projects].sort((a, b) =>
+  b.time.slice(-4) - a.time.slice(-4) || b.time.slice(0, 4) - a.time.slice(0, 4)
+)
+const works = computed(() => {
+  const filtered = recent.filter(({ work }) =>
+    !selectedRoles.value.length || selectedRoles.value.some(role => work.includes(role))
+  )
+  return newestFirst.value ? filtered : filtered.reverse()
+})
+const currentIndex = ref(-1)
+const current = computed(() => works.value[currentIndex.value])
+const neighbors = computed(() => {
+  const i = currentIndex.value
+  return [
+    { index: i - 1, label: '上一篇', work: works.value[i - 1] },
+    { index: i + 1, label: '下一篇', work: works.value[i + 1] },
+  ].filter(item => item.work)
+})
+const returnFocus = ref(null)
 const menu = ref(null)
 const article = ref(null)
 const monitor = ref(null)
+const { canvas, hovered, preview, leave, clear } = useCoverPreview(menu)
 onMounted(() => monitor.value.focus({ preventScroll: true }))
 
 // Set media hints before inserting the existing Markdown article into the page.
@@ -51,74 +75,173 @@ const vStoryMedia = {
   },
 }
 
-async function openStory(i) {
-  index.value = i
-  reading.value = true
+function closeFilterOutside(event) {
+  if (filterOpen.value && !roleFilter.value.contains(event.target)) filterOpen.value = false
+}
+
+function resetList() {
+  clear()
+  menu.value.scrollTop = 0
+}
+
+function reverseOrder() {
+  newestFirst.value = !newestFirst.value
+  resetList()
+}
+
+async function openStory(index, event) {
+  if (event) {
+    filterOpen.value = false
+    clear()
+    // Keep the original list focus when moving between stories.
+    returnFocus.value = event.detail === 0 ? event.currentTarget : monitor.value
+  }
+  currentIndex.value = index
   await nextTick()
   article.value?.focus({ preventScroll: true })
 }
 
 async function back() {
-  if (!reading.value) return emit('close')
-  reading.value = false
+  if (filterOpen.value) {
+    filterOpen.value = false
+    filterTrigger.value.focus({ preventScroll: true })
+    return
+  }
+  if (!current.value) return emit('close')
+  currentIndex.value = -1
   await nextTick()
-  menu.value?.children[index.value]?.focus({ preventScroll: true })
+  returnFocus.value?.focus({ preventScroll: true })
 }
 </script>
 
 <template>
-  <section ref="monitor" class="monitor" aria-label="作品集" tabindex="-1" @keydown.esc.stop.prevent="back">
-    <div class="bar">
-      <button v-if="reading" @click="back">
-        <svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7" /></svg>
-        作品目录
-      </button>
-      <h2 v-else>
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />
-        </svg>
-        作品集 <small>{{ works.length }}</small>
-      </h2>
-      <button @click="emit('close')">
-        返回全景
-        <svg viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5" /></svg>
-      </button>
-    </div>
-    <div v-show="!reading" class="directory">
-      <div ref="menu" class="menu" aria-label="作品目录">
-        <button
-          v-for="(work, i) in works"
-          :key="work.title"
-          :class="{ selected: index === i }"
-          @mouseenter="index = i"
-          @focus="index = i"
-          @click="openStory(i)"
-        >
-          <small>{{ work.year }}</small>
-          {{ work.title }}
-          <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
+  <section
+    ref="monitor"
+    class="monitor"
+    aria-label="作品集"
+    tabindex="-1"
+    @pointerdown="closeFilterOutside"
+    @focusin="$event.target.tabIndex >= 0 && closeFilterOutside($event)"
+    @keydown.esc.stop.prevent="back"
+  >
+    <canvas ref="canvas" class="cover" aria-hidden="true" hidden />
+    <div
+      v-show="!current"
+      ref="menu"
+      class="directory"
+      :class="{ entering: !returnFocus, previewing: hovered }"
+      aria-label="作品目录"
+      @scroll="clear"
+    >
+      <div class="row headings">
+        <span>Project name<br />项目名称</span>
+        <span class="highlights">Highlights<br />亮点</span>
+        <div ref="roleFilter" class="role-filter">
+          <button
+            ref="filterTrigger"
+            class="role-trigger"
+            :class="{ active: selectedRoles.length }"
+            aria-label="筛选职责"
+            :aria-expanded="filterOpen"
+            @click="filterOpen = !filterOpen; clear()"
+          >
+            Work<br />
+            <span>
+              职责
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M3 5h18l-7 8v5l-4 2v-7Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+              </svg>
+              <span v-if="selectedRoles.length">{{ selectedRoles.length }}</span>
+            </span>
+          </button>
+          <div v-if="filterOpen" class="role-options" role="group" aria-label="职责" @change="resetList">
+            <label>
+              <input
+                type="checkbox"
+                :checked="!selectedRoles.length"
+                @click="!selectedRoles.length && $event.preventDefault()"
+                @change="selectedRoles = []"
+              />
+              全部
+            </label>
+            <label v-for="role in roles" :key="role">
+              <input v-model="selectedRoles" type="checkbox" :value="role" />
+              {{ role }}
+            </label>
+          </div>
+        </div>
+        <span class="company">Company<br />公司/甲方</span>
+        <button class="time" @click="reverseOrder">
+          Time<br />时间 ( {{ newestFirst ? '↓' : '↑' }} )
         </button>
       </div>
-      <button class="preview" :aria-label="'阅读故事 · ' + current.title" @click="openStory(index)">
-        <img :src="current.cover" alt="" />
-        <span>阅读故事 <svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></svg></span>
+      <button
+        v-for="(work, i) in works"
+        :key="work.url"
+        class="row project"
+        :style="{ '--i': i }"
+        @pointermove="!filterOpen && preview(work.cover, $event)"
+        @pointerleave="leave"
+        @click="openStory(i, $event)"
+      >
+        <span>{{ work.projectName }}</span>
+        <span class="highlights">{{ work.hightLights }}</span>
+        <span class="work">{{ work.work }}</span>
+        <span class="company">{{ work.company }}</span>
+        <span>{{ work.time }}</span>
       </button>
     </div>
-    <article v-if="reading" v-story-media ref="article" tabindex="0" :aria-label="current.title">
-      <component :is="current.story" />
-      <button class="end" @click="back">返回作品目录</button>
+    <button
+      v-if="current"
+      type="button"
+      class="story-back"
+      aria-label="返回作品列表"
+      title="返回作品列表 (Esc)"
+      @click="back"
+    >
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M20 12H4m7-7-7 7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
+    <article v-if="current" :key="current.url" v-story-media ref="article" tabindex="0" :aria-label="current.projectName">
+      <component :is="stories[current.url]" />
+      <nav v-if="neighbors.length" class="story-nav" aria-label="相邻作品">
+        <button
+          v-for="item in neighbors"
+          :key="item.work.url"
+          type="button"
+          :class="{ next: item.index > currentIndex }"
+          @click="openStory(item.index)"
+        >
+          <span class="direction">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M20 12H4m7-7-7 7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            {{ item.label }}
+          </span>
+          <strong>{{ item.work.projectName }}</strong>
+          <span class="summary">{{ item.work.hightLights }}</span>
+        </button>
+      </nav>
     </article>
   </section>
 </template>
 
 <style scoped>
 .monitor {
+  --blue: #214fe4;
+  --surface: #fff;
+  --text: #080a0e;
+  --rule: #dfe3ea;
+  --link: var(--blue);
+  --back-inset: clamp(10px, 1.8cqw, 24px);
+  color-scheme: light;
   position: absolute;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  background: #131319;
-  color: #fafafd;
+  background: var(--surface);
+  color: var(--text);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -129,104 +252,150 @@ async function back() {
 @keyframes reveal {
   from { opacity: 0; }
 }
-.bar, h2, button, .preview span {
-  display: flex;
-  align-items: center;
-  gap: 0.6em;
+button { cursor: pointer; }
+.time:hover, .role-trigger:hover, .role-trigger.active, .role-trigger[aria-expanded="true"] {
+  color: var(--link);
 }
-.bar {
-  justify-content: space-between;
-  padding: 0 3.4%;
-  height: 15%;
-  min-height: 38px;
-  flex: none;
-  border-bottom: 1px solid #ffffff20;
-}
-h2 {
-  font-size: clamp(15px, 2.5cqw, 26px);
-  font-weight: 600;
-}
-h2 svg, .selected svg {
-  color: var(--accent);
-}
-svg {
-  width: 1.2em;
-  height: 1.2em;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-button {
-  font-size: clamp(13px, 1.8cqw, 19px);
-  cursor: pointer;
-}
-.bar button {
-  height: 100%;
-  color: #d2d2db;
-}
-.bar button:hover { color: var(--accent); }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
-small {
-  font: 0.8em ui-monospace, Consolas, monospace;
-  color: #9898aa;
-}
-.directory {
-  display: grid;
-  grid-template-columns: 45% 55%;
+button:focus-visible { outline: 2px solid var(--link); outline-offset: -3px; }
+.directory, article {
   flex: 1;
   min-height: 0;
-  grid-template-rows: 100%;
-}
-.menu, article {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: #86869a70 transparent;
 }
-.menu {
-  padding: 3% 4%;
-}
-.menu button {
-  text-align: left;
-  width: 100%;
-  padding: 0 5%;
-  height: clamp(42px, 6.4cqw, 72px);
-  border-radius: 6px;
-  gap: 1em;
-  color: #dfdfe8;
-}
-.menu svg { margin-left: auto; opacity: 0.3; }
-.menu .selected {
-  background: #ffffff0e;
-  color: var(--accent);
-}
-.selected small { color: inherit; }
-.selected svg { opacity: 1; }
-.preview {
+.directory {
   position: relative;
-  background: #202026;
-  overflow: hidden;
+  font-size: clamp(12px, 1.28cqw, 18px);
 }
-.preview img {
-  height: 100%;
-  width: 100%;
-  object-fit: cover;
-}
-.preview span {
+.cover {
   position: absolute;
-  right: 6%;
-  bottom: 7%;
-  padding: 0.6em 1em;
-  background: #fffffff2;
-  color: #15151d;
-  border-radius: 2em;
-  font-size: 0.95em;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  image-rendering: pixelated;
 }
-.preview:hover span { background: var(--accent); }
+.row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1.8fr 1.6fr 1.25fr 1.15fr 1fr;
+  gap: 1.25cqw;
+  align-items: center;
+  text-align: left;
+  padding: 0.79em 3.4cqw;
+  font: inherit;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--rule);
+}
+.headings {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--surface);
+  padding-block: 1em;
+  border-color: currentColor;
+  text-transform: uppercase;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.time, .role-trigger {
+  text-align: left;
+  text-transform: inherit;
+  font: inherit;
+}
+.role-filter { position: relative; }
+.role-trigger > span {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+}
+.role-options {
+  position: absolute;
+  top: calc(100% + 0.6em);
+  left: -0.8em;
+  display: grid;
+  width: 10em;
+  padding: 0.35em;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 28px #0002;
+  font-size: clamp(13px, 1.4cqw, 16px);
+  font-weight: 500;
+}
+.role-options label {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  min-height: 2.65em;
+  padding-inline: 0.7em;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.role-options label:first-child { border-bottom: 1px solid var(--rule); }
+.role-options label:hover, .role-options label:focus-within { background: var(--rule); }
+.role-options input {
+  width: 1.1em;
+  height: 1.1em;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+.project {
+  min-height: 40px;
+  transition: background-color 0.15s, color 0.15s, opacity 0.15s;
+}
+.previewing .project:not(:hover) { opacity: 0.14; }
+.project:focus-visible {
+  background: var(--blue);
+  color: #fff;
+  outline-color: #fff;
+}
+@media (hover: hover) {
+  .previewing .project:hover {
+    position: relative;
+    z-index: 2;
+    background: var(--blue);
+    color: #fff;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cover { transition: transform 0.28s ease-out; }
+  .directory.entering .project {
+    animation: enter 0.36s ease-out calc(var(--i) * 24ms) backwards;
+  }
+}
+@keyframes enter {
+  from { opacity: 0; transform: translateY(10px); }
+}
+.story-back {
+  position: absolute;
+  top: var(--back-inset);
+  left: var(--back-inset);
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--surface);
+  box-shadow: 0 2px 10px #0002;
+}
+.story-back::before {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+.story-back:focus-visible { outline-color: var(--surface); }
+@media (hover: hover) {
+  .story-back:hover { background: var(--blue); color: #fff; }
+}
 article {
-  background: #fff;
+  isolation: isolate;
+  padding: 5cqw max(6cqw, calc(var(--back-inset) + 64px)) 0;
+  background: var(--surface);
   color: #21212a;
   outline: none;
   user-select: text;
@@ -236,7 +405,7 @@ article :deep(.markdown-body) {
   display: block;
   width: 100%;
   margin: auto;
-  padding: 5% 6% 0;
+  padding: 0;
   font-size: clamp(14px, 2cqw, 18px);
   line-height: 1.75;
 }
@@ -245,18 +414,80 @@ article :deep(.markdown-body h5) { font-size: 1.2em; }
 article :deep(.markdown-body h6) { font-size: 1.1em; }
 article :deep(.markdown-body p) { font-size: 1em; line-height: 1.85; }
 article :deep(video), article :deep(iframe) { max-width: 100%; max-height: 40cqw; }
-.end {
-  margin: 5% auto;
-  padding: 0.8em 1.5em;
-  border-radius: 2em;
-  background: #17171e;
-  color: #fff;
+.story-nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3cqw;
+  max-width: 72rem;
+  margin: 5cqw auto 0;
+  border-top: 1px solid var(--rule);
 }
-@container (max-width: 540px) {
-  .directory { grid-template-columns: 100%; }
-  .preview { display: none; }
-  .menu { padding: 1% 2%; }
-  .menu button { height: 40px; }
+.story-nav button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3em;
+  padding: clamp(16px, 3cqw, 40px) 0;
+  text-align: left;
+  font-size: clamp(13px, 1.5cqw, 16px);
+  color: var(--text);
+}
+.story-nav .next {
+  grid-column: 2;
+  align-items: flex-end;
+  text-align: right;
+}
+.direction {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  color: var(--link);
+  font-weight: 600;
+}
+.next .direction { flex-direction: row-reverse; }
+.next svg { transform: rotate(180deg); }
+.story-nav strong { font-size: 1.3em; }
+.story-nav .summary { opacity: 0.7; }
+.story-nav button:hover strong, .story-nav button:focus-visible strong { color: var(--link); }
+.monitor-dark {
+  color-scheme: dark;
+  --surface: #0a0a0a;
+  --text: #fafafd;
+  --rule: #444;
+  --link: #92b4ff;
+}
+.monitor-dark article { color: #e4e5eb; }
+.monitor-dark article :deep(.markdown-body p) { color: inherit; }
+.monitor-dark article :deep(.markdown-body a),
+.monitor-dark article :deep(.markdown-body li::marker) { color: var(--link); }
+.monitor-dark article :deep(.markdown-body a:hover) { color: #ffbc78; }
+.monitor-dark article :deep(.markdown-body blockquote) { border-color: var(--rule); }
+.monitor-dark article :deep(.markdown-body :is(.text-gray-400, .text-gray-500, .text-gray-600)) { color: #b4bac8; }
+.monitor-dark article :deep(.markdown-body :is(pre, .bg-gray-100, .bg-gray-200)) { background: #20232b; }
+.monitor-dark article :deep(.markdown-body .bg-yellow-50) { background: #39311d; }
+.monitor-dark article :deep(.markdown-body .bg-blue-100) { background: #172b4a; }
+@container (max-width: 860px) {
+  .row { grid-template-columns: 1.8fr 1.25fr 1.15fr 1fr; }
+  .highlights { display: none; }
+}
+@container (max-width: 600px) {
+  .row { grid-template-columns: 1.6fr 1fr 6em; }
+  .company { display: none; }
+  .role-filter { position: static; }
+  .role-options {
+    inset: 100% 3.4cqw auto;
+    width: auto;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .role-options label:first-child { border: 0; }
+  .role-options label { min-height: 40px; }
+  .row > :last-child { text-align: right; }
+  .directory { font-size: 13px; }
+  .story-back { width: 44px; }
+  article { padding: var(--back-inset) 4cqw 0 calc(var(--back-inset) + 54px); }
+  .story-nav { grid-template-columns: 1fr; gap: 0; }
+  .story-nav .next { grid-column: 1; }
+  .story-nav button + button { border-top: 1px solid var(--rule); }
   article :deep(.grid-cols-2) { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {

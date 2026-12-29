@@ -115,7 +115,7 @@ const compose = `
       rgb*=contact(z);
     } else {
       float radial=1.-smoothstep(.02,.78,distance(coord,vec2(.49,.42)));
-      rgb+=vec3(.00095,.0052,.036)*warmth*(.25+.75*radial);
+      rgb+=vec3(.00028,.00065,.0021)*warmth*radial;
     }
     // The mip levels are already blurred. Use their hardware bilinear filtering.
     vec3 bloom=.15*texture2D(glow0,coord).rgb+.21*texture2D(glow1,coord).rgb
@@ -188,13 +188,13 @@ export function createLightingPass(renderer, camera) {
       if (compatible.length)
         colorTarget.samples = compatible.find((n) => n <= limit) ?? Math.min(...compatible)
       colorTarget.setSize(width, height)
-      combine.uniforms.focal.value = height / (2 * Math.tan(T.MathUtils.degToRad(camera.fov / 2)))
       bloom.forEach((target, i) =>
         target.setSize(Math.max(1, width >> (i + 1)), Math.max(1, height >> (i + 1)))
       )
     },
     render(scene, k) {
       warmth.value = k
+      combine.uniforms.focal.value = colorTarget.height * camera.projectionMatrix.elements[5] / 2
       renderer.setRenderTarget(colorTarget)
       renderer.render(scene, camera)
       draw(first, colorTarget, bloom[0])

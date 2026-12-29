@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { mergeBufferGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { wallFoldX, wallOffset } from './layout'
+import { groundY, wallFoldX, wallOffset } from './layout'
 
 // The stage is drawn in plan, with +Y pointing toward the rear wall.
 const plan = [
@@ -118,16 +118,18 @@ function ground(s, warmth) {
     ${varnish}
     void main(){
       vec3 ray=reflect(normalize(surface-cameraPosition),vec3(0.,1.,0.));
-      float haze=1.-smoothstep(1.1,2.65,length(surface.xz/vec2(5.65,2.22)));
+      float haze=1.-smoothstep(1.1,2.65,length(surface.xz/vec2(5.65,3.4)));
       vec3 blue=mix(vec3(.003,.81,1.),vec3(.093,.22,.67),warmth);
       vec3 spill=blue*glint(ray,vec3(4.53,.47,1.05)-surface,vec2(.4,.225));
-      vec3 floorColor=mix(vec3(.0004,.00042,.001),vec3(.007,.009,.032),warmth);
-      float sheen=(.64+.12*satinNoise(gl_FragCoord.xy))*mix(1.,.32,warmth);
-      gl_FragColor=vec4(mix(vec3(.00091,.00121,.00273),floorColor+sheen*spill,haze),1.);
+      vec3 floorColor=mix(vec3(.0003,.00042,.001),vec3(.0022,.003,.008),warmth);
+      float sheen=(.46+.09*satinNoise(gl_FragCoord.xy))*mix(1.,.28,warmth);
+      vec2 pool=(surface.xz-vec2(3.7,3.3))/vec2(3.9,2.85);
+      vec3 bounce=mix(vec3(.001,.01,.018),vec3(.002,.003,.012),warmth)*exp(-dot(pool,pool));
+      gl_FragColor=vec4((floorColor+bounce+sheen*spill)*haze,1.);
       #include <encodings_fragment>
     }`,
   })
-  const plane = s.mesh(s.root, new T.PlaneGeometry(33, 14), material, 0, -0.387, 0)
+  const plane = s.mesh(s.root, new T.PlaneGeometry(33, 38), material, 0, groundY, 0)
   plane.rotation.x = -Math.PI / 2
   plane.renderOrder = 10
   plane.castShadow = plane.receiveShadow = false

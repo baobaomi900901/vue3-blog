@@ -1,48 +1,36 @@
 import portrait from '../assets/mobytang-portrait.jpg'
 import icon from '../assets/uiautoma.png'
 import { githubPath, pages, signaturePath } from './tabletContent'
+import { watchDarkScheme } from './monitorTheme'
 
-const ink = '#080a0e'
-const blue = '#214fe4'
+// Match the screen colours in TabletProfile during camera transitions.
+const light = { surface: '#fff', ink: '#080a0e', blue: '#214fe4', rule: '#dfe3ea' }
+const dark = { surface: '#121419', ink: '#f1f3f8', blue: '#8dafff', rule: '#343a46' }
 const sans = '"PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif'
 
 // Use a 1000-unit screen so 10 units here match 1cqw in TabletProfile.
-function drawAbout(ctx, width, height) {
+function drawAbout(ctx, width, height, { surface, ink, blue, rule }) {
   const about = pages[0]
-  ctx.fillStyle = '#fff'
+  ctx.fillStyle = surface
   ctx.fillRect(0, 0, width, height)
   ctx.scale(width / 1000, width / 1000)
   ctx.textBaseline = 'middle'
-  ctx.fillStyle = '#dfe3ea'
-  for (const y of [97, 648]) ctx.fillRect(60, y, 880, 1.5)
-  ctx.fillStyle = '#414958'
-  ctx.font = '19px ' + sans
-  ctx.fillText('← 返回', 60, 49)
-  let right = 940
-  ctx.textAlign = 'right'
-  for (const page of [...pages].reverse()) {
-    ctx.font = (page === about ? '600 ' : '') + '20.5px ' + sans
-    ctx.fillStyle = page === about ? ink : '#556074'
-    ctx.fillText(page.label, right, 49)
-    const size = ctx.measureText(page.label).width
-    if (page === about) {
-      ctx.fillStyle = blue
-      ctx.fillRect(right - size, 94, size, 4)
-    }
-    right -= size + 46
-  }
-  ctx.textAlign = 'left'
-  ctx.font = '600 16px monospace'
-  ctx.fillText(about.id.toUpperCase(), 60, 160)
+  ctx.fillStyle = rule
+  ctx.fillRect(60, 81, 880, 1.5)
+  ctx.fillRect(60, 648, 880, 1.5)
+  ctx.fillStyle = blue
   pages.forEach((page, i) => {
-    ctx.fillStyle = page === about ? blue : '#d3dcfa'
-    ctx.fillRect(124 + 28 * i, 158, 23, 4)
+    ctx.globalAlpha = page === about ? 1 : .2
+    ctx.fillRect(60 + 28 * i, 39, 23, 4)
   })
+  ctx.globalAlpha = 1
+  ctx.font = '600 16px monospace'
+  ctx.fillText(about.id.toUpperCase(), 60 + 28 * pages.length + 6, 41)
   ctx.fillStyle = ink
   ctx.font = '700 50px ' + sans
-  ctx.fillText(about.title, 60, 228, 485)
+  ctx.fillText(about.title, 60, 160, 485)
   ctx.font = '20.8px ' + sans
-  let y = 304
+  let y = 236
   for (const paragraph of about.paragraphs) {
     let line = ''
     for (const word of paragraph.match(/[a-zA-Z]+(?: [a-zA-Z]+)*|./gu)) {
@@ -57,8 +45,8 @@ function drawAbout(ctx, width, height) {
     y += 56
   }
   ctx.font = '500 18.7px system-ui, sans-serif'
-  ctx.fillText('GitHub ↗', 95, 696)
-  ctx.fillText('uiautoma.com ↗', 260, 696)
+  ctx.fillText('GitHub', 95, 696)
+  ctx.fillText('uiautoma.com', 234, 696)
   ctx.save()
   ctx.translate(60, 683)
   ctx.scale(.1, .1)
@@ -74,30 +62,41 @@ function drawAbout(ctx, width, height) {
 }
 
 export function createTabletPreview(s, requestFrame) {
-  const map = s.texture(1320, 984, drawAbout)
-  const ctx = map.image.getContext('2d')
-  // Only refresh the texture as the two local assets arrive, even in reduced motion.
-  function load(url, draw) {
-    const img = new Image()
-    img.onload = () => {
-      ctx.save()
-      draw(img)
-      ctx.restore()
-      map.needsUpdate = true
-      requestFrame()
+  let map, prefersDark
+  const logo = new Image()
+  const photo = new Image()
+  function draw(ctx, width, height) {
+    ctx.save()
+    drawAbout(ctx, width, height, prefersDark ? dark : light)
+    if (logo.naturalWidth) ctx.drawImage(logo, 199, 683, 26, 26)
+    if (photo.naturalHeight) {
+      const diameter = 293
+      const size = photo.naturalHeight / 1.25
+      ctx.beginPath()
+      ctx.arc(940 - diameter / 2, 365, diameter / 2, 0, Math.PI * 2)
+      ctx.clip()
+      ctx.drawImage(photo, (photo.naturalWidth - size) / 2, (photo.naturalHeight - size) * .09,
+        size, size, 940 - diameter, 365 - diameter / 2, diameter, diameter)
     }
-    map.addEventListener('dispose', () => { img.onload = null })
-    img.src = url
+    ctx.restore()
   }
-  load(icon, img => ctx.drawImage(img, 225, 683, 26, 26))
-  load(portrait, img => {
-    const diameter = 293
-    const size = img.naturalHeight / 1.25
-    ctx.beginPath()
-    ctx.arc(940 - diameter / 2, 373, diameter / 2, 0, Math.PI * 2)
-    ctx.clip()
-    ctx.drawImage(img, (img.naturalWidth - size) / 2, (img.naturalHeight - size) * .09,
-      size, size, 940 - diameter, 373 - diameter / 2, diameter, diameter)
+  function refresh() {
+    const canvas = map.image
+    draw(canvas.getContext('2d'), canvas.width, canvas.height)
+    map.needsUpdate = true
+    requestFrame()
+  }
+  const stopTheme = watchDarkScheme(value => {
+    prefersDark = value
+    if (map) refresh()
+  })
+  map = s.texture(1320, 984, draw)
+  logo.onload = photo.onload = refresh
+  logo.src = icon
+  photo.src = portrait
+  map.addEventListener('dispose', () => {
+    stopTheme()
+    logo.onload = photo.onload = null
   })
   return map
 }

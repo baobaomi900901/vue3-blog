@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { mergeBufferGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { animateCat, rigTail } from './catMotion'
+import { catBody } from './catBody'
 import { groom } from './coat'
 import { createEyes } from './catEyes'
 import { createPetHearts, createSleepBubble } from './catBubble'
@@ -211,86 +212,22 @@ function pedestal(s, group, warmth) {
   )
   s.mesh(group, mergeBufferGeometries(thread), s.mat(0x7a74d8, 0x766dc9))
   s.shadow(group, -0.012, 1.182, 0.044, 1.11, 0.94, 0.91)
+  s.shadow(group, 0.184, 1.181, -0.051, 0.71, 0.64, 0.76)
   s.shadow(group, -0.306, 1.181, 0.099, 0.45, 0.55, 0.88)
 }
 
-// Hip centre (y, z) and radii, followed by paw spacing, depth offset and radius.
-const poses = {
-  sit: { hip: [0.197, -0.094, 0.197, 0.229], forepaw: [0.091, 0.294, 0.094], hindpaw: [0.219, 0.095, 0.137] },
-  sleep: {
-    hip: [0.16, -0.149, 0.16, 0.229],
-    forepaw: [0.079, 0.289, 0.078],
-    hindpaw: [0.144, -0.071, 0.078],
-  },
-  stretch: {
-    hip: [0.299, -0.209, 0.258, 0.174],
-    forepaw: [0.112, 0.396, 0.09],
-    hindpaw: [0.153, -0.217, 0.105],
-  },
-}
-
-// Corresponding cross sections keep the shoulders connected to the neck
-// as the spine curves down over the tucked forepaws.
-function bodyPose(pose) {
-  const {
-    hip: [hipY, hipZ, hipHeight, hipDepth],
-    forepaw,
-    hindpaw,
-  } = poses[pose]
+// The forelegs reach on a different schedule from the spine and hindquarters.
+function forelegs(pose) {
   const lying = pose !== 'sit'
   const stretch = pose === 'stretch'
-  const chest = contour(
-    lying
-      ? [
-          [0.008, 0.151, 0.17, -0.112],
-          [0.035, 0.201, 0.251, -0.092],
-          [0.075, 0.244, 0.291, -0.089],
-          [0.112, 0.258, 0.324, -0.084],
-          [0.152, 0.263, 0.341, -0.073],
-          [0.202, 0.26, 0.352, -0.066],
-          [0.249, 0.258, 0.341, -0.064],
-          [0.292, 0.248, 0.327, -0.058],
-          [0.331, 0.236, 0.312, -0.056],
-          [0.363, 0.216, 0.291, -0.055],
-          [0.396, 0.185, 0.262, -0.059],
-          [0.422, 0.147, 0.211, -0.063],
-          [0.44, 0.104, 0.152, -0.063],
-          [0.45, 0.067, 0.091, -0.074],
-          [0.456, 0.001, 0.001, -0.083],
-        ]
-      : [
-          [0.008, 0.123, 0.126, -0.088],
-          [0.033, 0.186, 0.202, -0.105],
-          [0.09, 0.214, 0.249, -0.091],
-          [0.153, 0.235, 0.303, -0.06],
-          [0.247, 0.246, 0.335, -0.026],
-          [0.327, 0.245, 0.343, -0.012],
-          [0.373, 0.244, 0.338, 0.002],
-          [0.418, 0.241, 0.324, 0.019],
-          [0.46, 0.237, 0.302, 0.041],
-          [0.497, 0.232, 0.278, 0.063],
-          [0.531, 0.226, 0.252, 0.087],
-          [0.566, 0.217, 0.224, 0.111],
-          [0.598, 0.202, 0.201, 0.13],
-          [0.635, 0.176, 0.17, 0.149],
-          [0.684, 0.122, 0.117, 0.17],
-        ],
-    56,
-    0xffffff,
-    coat.body
-  )
-  if (stretch) {
-    // The sternum stays low as the pelvis rises along the back.
-    const p = chest.attributes.position
-    for (let i = 0; i < p.count; i++) {
-      const rise = THREE.MathUtils.smoothstep(-p.getZ(i), -0.16, 0.32)
-      p.setY(i, 0.034 + p.getY(i) * 0.8 + rise * 0.352)
-    }
-    chest.scale(0.88, 1, 1.06)
-    smoothSeam(chest)
-  }
-  const torso = [chest],
-    paws = []
+  const tucked = pose === 'sleep'
+  const [spacing, z, depth] = {
+    sit: [0.091, 0.294, 0.094],
+    sleep: [0.079, 0.289, 0.078],
+    stretch: [0.112, 0.396, 0.09],
+  }[pose]
+  const height = 0.061
+  const paws = []
   for (const side of [-1, 1]) {
     const leg = contour(
       lying
@@ -330,59 +267,40 @@ function bodyPose(pose) {
       smoothSeam(leg)
     }
     leg.translate(side * 0.09, 0, 0)
-    // Coat coordinates are evaluated after merging so stripes align over the hip.
     paws.push(leg)
-    torso.push(oval(0xffffff, side * 0.15, hipY, hipZ, 0.141, hipHeight, hipDepth, 36, coat.body))
-    for (const front of [true, false]) {
-      const parts = front ? paws : torso
-      const [spacing, z, depth] = front ? forepaw : hindpaw
-      const x = side * spacing
-      const height = front ? 0.061 : 0.056
-      parts.push(
+    const x = side * spacing
+    paws.push(
+      oval((x, y) => (y > 0.45 ? 0xfea43b : 0xffbf65), x, height, z, 0.082, height, depth, 24, coat.short)
+    )
+    for (const toe of [-1, 0, 1]) {
+      // Tuck the wrists in and turn the outer toes back toward the chest.
+      const offset = tucked ? toe * 0.034 - side * 0.014 : toe * 0.046
+      const reach = tucked ? 0.04 - side * toe * 0.014 : 0.07
+      const tip = z + reach + (toe === 0 ? 0.009 : 0)
+      paws.push(
         oval(
-          (x, y) => (y > 0.45 ? 0xfea43b : 0xffbf65),
-          x,
-          height,
-          z,
-          front ? 0.082 : 0.071,
-          height,
-          depth,
-          24,
-          coat.short
-        )
-      )
-      for (const toe of [-1, 0, 1]) {
-        // Tuck the wrists in and turn the outer toes back toward the chest.
-        const tucked = pose === 'sleep'
-        const offset = tucked ? toe * 0.034 - side * 0.014 : toe * (front ? 0.046 : 0.037)
-        const reach = tucked ? 0.04 - side * toe * 0.014 : front ? 0.07 : 0.101
-        const tip = z + reach + (toe === 0 ? 0.009 : 0)
-        const pad = oval(
           (x, y) => (y < -0.4 ? 0xe88431 : 0xffce81),
           x + offset,
           height * 0.78,
           tip,
-          front ? 0.036 : 0.03,
+          0.036,
           height * 0.78,
           lying ? 0.041 : 0.052,
           16,
           coat.short
         )
-        parts.push(pad)
-      }
+      )
     }
   }
-  return [mergeBufferGeometries(torso), mergeBufferGeometries(paws)]
+  return mergeBufferGeometries(paws)
 }
 
-function poseMesh(s, cat, fur, body, rest, stretch) {
+function poseMesh(s, cat, fur, build) {
+  const body = build('sit')
+  const rest = build('sleep')
+  const stretch = build('stretch')
   body.morphAttributes.position = [rest.attributes.position, stretch.attributes.position]
   body.morphAttributes.normal = [rest.attributes.normal, stretch.attributes.normal]
-  const { position, color } = body.attributes
-  for (let i = 0; i < position.count; i++) {
-    const shade = 0.51 + 0.49 * THREE.MathUtils.smoothstep(position.getY(i), 0.003, 0.079)
-    color.setXYZ(i, color.getX(i) * shade, color.getY(i) * shade, color.getZ(i) * shade)
-  }
   return s.mesh(cat, body, fur)
 }
 
@@ -608,12 +526,9 @@ export function createCat(s, camera, canvas, reduced, requestFrame) {
   pedestal(s, seat, warmth)
   const anchor = s.group(seat, 0, 1.174, 0)
   const cat = s.group(anchor, 0, 0, 0.014)
-  const { base: fur, strands, jaw } = tabbyFur(s, warmth)
-  const sitting = bodyPose('sit'),
-    sleeping = bodyPose('sleep'),
-    stretch = bodyPose('stretch')
-  const trunk = poseMesh(s, cat, fur, sitting[0], sleeping[0], stretch[0])
-  const paws = poseMesh(s, cat, fur, sitting[1], sleeping[1], stretch[1])
+  const { base: fur, strands, jaw, puff } = tabbyFur(s, warmth)
+  const trunk = poseMesh(s, cat, fur, (pose) => paint(catBody(pose), 0xffffff, coat.body))
+  const paws = poseMesh(s, cat, fur, forelegs)
   const head = s.group(cat, 0.027, 0.688, 0.198)
   const face = s.mesh(head, tabbyHead(), fur)
   const eyes = createEyes(s, head, warmth)
@@ -639,6 +554,7 @@ export function createCat(s, camera, canvas, reduced, requestFrame) {
     paws,
     head,
     jaw,
+    puff,
     eyes,
     tail,
     tufts,

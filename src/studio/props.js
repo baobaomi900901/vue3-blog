@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { batch, color } from './kit'
 import { bookcaseAngle } from './layout'
+import { addArcadeArt } from './arcadeArt'
 
 function arcTube(s, parent, material, points, radius) {
   const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)))
@@ -486,32 +487,6 @@ function planter(s, parent, finishes, x, y, z, hanging) {
   }
 }
 
-function waveform(ctx) {
-  const bg = ctx.createLinearGradient(0, 0, 0, 512)
-  bg.addColorStop(0, '#030813')
-  bg.addColorStop(1, '#064662')
-  ctx.fillStyle = bg
-  ctx.fillRect(0, 0, 512, 512)
-  ctx.shadowColor = '#00eeff'
-  ctx.shadowBlur = 12
-  ctx.strokeStyle = '#61eaff'
-  ctx.lineWidth = 3
-  const point = (u, v) => [
-    u * 540 - 14,
-    275 + v * 188 - 136 * Math.cos(u * 7.6 + v * 3 - 4.87) * (1 - v * 0.55),
-  ]
-  for (let i = 0; i <= 25; i++) {
-    ctx.beginPath()
-    for (let j = 0; j <= 75; j++) ctx.lineTo(...point(j / 75, i / 25))
-    ctx.stroke()
-    ctx.beginPath()
-    for (let j = 0; j <= 25; j++) ctx.lineTo(...point(i / 25, j / 25))
-    ctx.stroke()
-  }
-  ctx.shadowBlur = 0
-  ctx.fillStyle = '#03071c42'
-  for (let i = 0; i < 512; i += 5) ctx.fillRect(0, i, 512, 2)
-}
 
 function arcade(s, finishes) {
   const { mat, box, cyl, glow, mesh } = s
@@ -591,15 +566,11 @@ function arcade(s, finishes) {
   const height = 1.06
   const rim = 0.014
   box(screen, cyan, width + 2 * rim, height + 2 * rim, 0.01, 0, centerY, bezelFace + 0.005)
-  const display = mat(0x06121b, 0x0c1525, {
-    emissiveMap: s.texture(512, 512, waveform),
-    roughness: 0.17,
-    metalness: 0.22,
-  })
-  s.update((t, k, hover) => {
-    const intensity = hover === 'arcade' ? 1.65 + 0.35 * Math.sin(4 * t) : 1
-    display.emissive.setScalar(intensity * (1.52 - 0.48 * k))
-  })
+  const map = s.texture(384, 360, (ctx) => { ctx.imageSmoothingEnabled = false })
+  map.magFilter = THREE.NearestFilter
+  map.minFilter = THREE.LinearFilter
+  map.generateMipmaps = false
+  const display = s.basic(0xffffff, 0xffffff, { map })
   const crt = mesh(screen, new THREE.PlaneGeometry(width, height), display, 0, centerY, bezelFace + 0.012)
   for (const sign of [-1, 1]) {
     // Moulded T-strip follows the cut edge of the two solid side panels.
@@ -640,35 +611,25 @@ function arcade(s, finishes) {
   for (let i = 0; i < 13; i++)
     box(deck, casing, 0.028, 0.116, 0.016, (i - 6) * 0.061, -0.144, 0.326).rotation.z = -0.32
   glow(deck, 0x00edff, 1.61, 0.32, 0, -0.036, 0.365, 0.5, 0)
-  const stick = s.group(deck, -0.274, 0, 0.154)
+  const stick = s.group(deck, -0.274, 0, 0.104)
   cyl(stick, dark, 0.135, 0.14, 0.037, 0, 0.023, 0)
   cyl(stick, metal, 0.087, 0.11, 0.024, 0, 0.052, 0)
   cyl(stick, dark, 0.048, 0.08, 0.036, 0, 0.08, 0)
-  for (const [x, z, tint] of [
-    [0.135, -0.004, 0xffc400],
-    [0.342, -0.024, 0xff2435],
-    [0.135, 0.191, 0x00d768],
-    [0.342, 0.171, 0x1474ff],
+  const buttons = []
+  for (const [action, x, z, tint] of [
+    ['jump', 0.135, -0.004, 0xffc400],
+    ['attack', 0.342, -0.024, 0xff2435],
+    ['skill', 0.135, 0.191, 0x00d768],
+    ['pause', 0.342, 0.171, 0x1474ff],
   ]) {
     const button = s.group(deck, x, 0.0055, z)
     button.scale.setScalar(0.73)
-    const cap = mat(tint, tint, { roughness: 0.24, emissive: color(tint), emissiveIntensity: 0.46 })
+    buttons.push({ action, button, tint })
     cyl(button, dark, 0.103, 0.11, 0.035, 0, 0.0175, 0)
     cyl(button, metal, 0.094, 0.098, 0.016, 0, 0.041, 0)
-    cyl(button, cap, 0.08, 0.086, 0.041, 0, 0.068, 0)
-    s.ball(button, cap, 0.08, 0.014, 0.08, 0, 0.088, 0)
   }
-  // Screen-printed twin sweeps and a perforated service panel on the flank.
-  const stripe = mat(0xc81035, 0xc83a19, { emissive: 0x420103, roughness: 0.39 })
-  for (const offset of [0, 0.824]) {
-    const shape = new THREE.Shape()
-    shape.moveTo(-0.53, 0.092 + offset)
-    shape.quadraticCurveTo(-0.32, 1.106 + offset, 0.595, 1.229 + offset)
-    shape.lineTo(0.595, 0.802 + offset)
-    shape.quadraticCurveTo(-0.19, 0.698 + offset, -0.53, 0.092 + offset)
-    mesh(cabinet, new THREE.ShapeGeometry(shape).rotateY(Math.PI / 2), stripe, 0.662)
-  }
-  for (let i = 0; i < 6; i++) box(cabinet, dark, 0.019, 0.041, 0.515, 0.66, 2.298 + i * 0.087, -0.186, 0.009)
+  addArcadeArt(s, cabinet, outline)
+  for (let i = 0; i < 6; i++) box(cabinet, dark, 0.019, 0.029, 0.19, 0.66, 2.08 + i * 0.058, -0.458, 0.009)
   for (const y of [0.164, 1.16, 2.931]) {
     for (const z of [-0.525, 0.273])
       cyl(cabinet, metal, 0.025, 0.025, 0.023, 0.664, y, z, 8).rotation.z = Math.PI / 2
@@ -677,13 +638,22 @@ function arcade(s, finishes) {
   batch(s, cabinet)
   s.hit(cabinet, 'arcade')
 
-  // Only the shaft and ball rotate. Keep them out of the static cabinet batch.
+  // Batch each moving cap separately, leaving the metal socket fixed to the deck.
+  for (const key of buttons) {
+    const { button, tint } = key
+    key.material = mat(tint, tint, { roughness: 0.24, emissive: color(tint), emissiveIntensity: 0.46 })
+    key.cap = s.group(button)
+    cyl(key.cap, key.material, 0.08, 0.086, 0.041, 0, 0.068, 0)
+    s.ball(key.cap, key.material, 0.08, 0.014, 0.08, 0, 0.088, 0)
+    batch(s, key.cap)
+    key.cap.children[0].castShadow = false
+  }
   const lever = s.group(stick, 0, 0.084, 0)
   cyl(lever, metal, 0.025, 0.025, 0.14, 0, 0.05, 0)
   s.ball(lever, red, 0.088, 0.088, 0.088, 0, 0.146, 0)
   s.ball(lever, pink, 0.017, 0.015, 0.011, 0.032, 0.196, 0.061)
   lever.children.forEach((part) => { part.castShadow = false })
-  return { crt, lever }
+  return { crt, lever, buttons }
 }
 
 export function createProps(s) {
