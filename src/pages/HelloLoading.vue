@@ -112,7 +112,7 @@ export default {
           // console.log("device.mobile() === %s", device.desktop());
         },
         onComplete: () => {
-          router.push({ path: "home" });
+          router.push({ name: "studio" });
         },
       });
       StartPageLine.add(SATextHeadEnt);
