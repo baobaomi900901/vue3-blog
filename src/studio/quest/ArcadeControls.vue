@@ -4,22 +4,22 @@
     <span class="sr-only" role="status">{{ announcement }}</span>
     <div class="stick" role="group" aria-label="拖动摇杆或按住箭头"
       :style="position(layout.stick)" @pointerdown.prevent="grab" @pointermove="drag">
-      <button v-for="(label, action) in directions" :key="action" type="button"
+      <button v-for="(label, action) in directions" :key="action" type="button" :disabled="!!state.cinematic"
         :class="action" :aria-label="label" :data-action="action" @click="activate($event, action)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
       </button>
     </div>
-    <button v-for="(point, action) in layout.caps" :key="action" type="button"
-      class="cap" :class="action" :style="position(point)"
-      @pointerdown.prevent="press($event, action)" @click="activate($event, action)">
-      {{ labels[action] }}
-    </button>
+    <button v-for="(point, action) in layout.caps" :key="action" type="button" :disabled="!!state.cinematic"
+      class="cap" :style="position(point)"
+      :aria-label="keyNames[action] + ' ' + labels[action]" :title="labels[action]"
+      @pointerdown.prevent="press($event, action)" @click="activate($event, action)" />
   </section>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import { roles } from './skills.mjs'
+import { keyNames } from './controller.mjs'
+import { agentCost, roles } from './skills.mjs'
 
 const props = defineProps({
   layout: { type: Object, required: true },
@@ -28,17 +28,20 @@ const props = defineProps({
 })
 const directions = { left: '向左', right: '向右', down: '下蹲' }
 const labels = computed(() => ({
-  attack: props.state.review ? '采纳' : props.state.mode === 'playing' ? '攻击' : '确认',
-  jump: props.state.review ? '驳回' : '跳跃',
-  skill: '技能', pause: props.state.mode === 'paused' ? '继续' : '暂停',
+  attack: props.state.review ? '采纳' : props.state.mode === 'playing' ? '攻击' : '确定',
+  skill: props.state.review ? '驳回' : '技能',
+  jump: '跳跃',
+  pause: props.state.mode === 'playing' ? '暂停' : props.state.mode === 'paused' ? '继续' : '取消',
 }))
 const announcement = computed(() => {
   const { mode, role, choice, score, review } = props.state
-  if (mode === 'select') return '左右切换角色，J 开始。已选' + roles.find(r => r.id === role).name
+  if (mode === 'select') return '左右切换身份，J 开始，Esc 返回全景。已选' + roles.find(r => r.id === role).name
+  if (props.state.cinematic) return props.state.cinematic
+  if (mode === 'helper') return `左右选择助手，J 确定，Esc 取消。助战结束扣 ${agentCost} 分。已选` + ['agent代理', '爬虫'][choice]
   if (review) return '需求评审。' + review + '  J 采纳，K 驳回'
-  if (mode === 'playing') return '向右前进，向下蹲，J 连发，K 跳跃，L 技能，I 暂停'
+  if (mode === 'playing') return '方向键或 WASD 移动，双击左右前冲，向下蹲，J 连发，K 技能，L 或 W 跳跃，空中再跳一次可二段跳，按住下再按 L 跳下平台，Esc 暂停'
   if (mode === 'paused') return '已暂停。' + ['继续', '重新选角'][choice]
-  const menu = mode === 'won' ? ['查看作品', '再玩一次', '重新选角'] : ['重试', '重新选角']
+  const menu = mode === 'won' ? ['查看作品集', '再玩一次', '重新选角'] : ['重试', '重新选角']
   return (mode === 'won' ? '上线成功' : '挑战结束') + '，得分 ' + score + '。' + menu[choice]
 })
 const position = ({ x, y }) => ({ left: x + 'px', top: y + 'px' })
@@ -103,13 +106,13 @@ button {
   display: grid;
   place-items: center;
   color: white;
-  font-size: clamp(11px, calc(var(--pitch) * 0.17), 19px);
-  font-weight: 800;
-  text-shadow: 0 1px 3px #0009;
+}
+.cap {
+  background: transparent;
+  border: 0;
 }
 button:focus-visible { outline: 2px solid #84ffff; }
 button:active { color: #fff5aa; }
-.jump, .skill { color: #161527; text-shadow: 0 1px 2px #fff5; }
 .stick { width: calc(var(--reach) * 2.5); height: var(--reach); cursor: grab; }
 .stick:active { cursor: grabbing; }
 .stick button {

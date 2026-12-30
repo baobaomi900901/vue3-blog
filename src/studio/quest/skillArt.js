@@ -80,9 +80,9 @@ export function cutIn(ctx, run, reduced) {
   }
   ctx.font = '900 38px "Microsoft YaHei", "PingFang SC", sans-serif'
   ctx.fillStyle = b
-  ctx.fillText(role.title, -2, 181, 207)
+  ctx.fillText(role.skill, -2, 181, 207)
   ctx.fillStyle = white
-  ctx.fillText(role.title, 0, 177, 207)
+  ctx.fillText(role.skill, 0, 177, 207)
   ctx.font = 'bold 15px Consolas, monospace'
   ctx.fillStyle = a
   ctx.fillText('★  S P E C I A L  ★', 0, 220)

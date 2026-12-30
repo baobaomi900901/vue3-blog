@@ -26,8 +26,13 @@
         创意代码
       </button>
       <span v-else-if="section === 'arcade'" class="stick-hint">
-        <template v-if="quest?.review">判断需求是否合理　<b>J</b> 采纳　<b>K</b> 驳回　<b>I</b> 暂停</template>
-        <template v-else>← → 移动　↓ 蹲下　<b>J</b> 攻击 / 确认　<b>K</b> 跳跃　<b>L</b> 技能　<b>I</b> 暂停</template>
+        <template v-if="quest?.review">判断需求是否合理　<b class="attack">J</b> 采纳　<b class="skill">K</b> 驳回　<b class="pause">Esc</b> 暂停</template>
+        <template v-else-if="quest?.cinematic">{{ quest.cinematic }}</template>
+        <template v-else-if="quest?.mode === 'helper'">← → 选择助手　<b class="attack">J</b> 确定　<b class="pause">Esc</b> 取消</template>
+        <template v-else-if="quest?.mode === 'playing' || quest?.mode === 'select'">
+          方向键 / WASD　双击左右前冲　↓ 蹲下　<b class="attack">J</b> 攻击 / 确定　<b class="skill">K</b> 技能　<b class="jump">L</b> 跳跃 / 二段跳　<b class="pause">Esc</b> 暂停 / 取消
+        </template>
+        <template v-else>↑ ↓ 选择　<b class="attack">J</b> 确定　<b class="pause">Esc</b> {{ quest?.mode === 'paused' ? '继续' : '取消' }}</template>
       </span>
     </header>
     <header v-else-if="showCornerControls && !error && section !== 'ipad'">
@@ -95,7 +100,7 @@
     >
       <span></span>点击旋钮开关挂灯
     </button>
-    <span v-show="hovered && hovered !== 'work' && !error" class="tag" ref="label">{{ names[hovered] }}</span>
+    <span v-show="hovered && !error" class="tag" ref="label">{{ names[hovered] }}</span>
 
     <div ref="floorMenu" class="sr-only" lang="en" hidden>
       <strong>Moby Tang</strong>
@@ -120,20 +125,27 @@
       <TabletProfile v-if="projected === 'ipad'" :focused="interactive" />
     </div>
     <transition name="panel">
-      <aside v-if="section === 'blog' || section === 'cat' || showCode" :key="section" :aria-label="info.title">
+      <aside v-if="section === 'blog' || section === 'cat' || showCode" :key="section"
+        :class="{ 'cat-panel': section === 'cat' }" :aria-label="info.title">
         <button class="back" @click="showCode ? showCode = false : choose('reset')">
           <svg viewBox="0 0 24 24"><path d="m10 6-6 6 6 6m-6-6h16" /></svg>
           {{ showCode ? '返回代码屏' : '返回全景' }}
         </button>
         <h1>{{ info.title }}</h1>
-        <p v-if="info.intro">{{ info.intro }}</p>
+        <template v-if="section === 'cat'">
+          <p><time datetime="2015-03-20">2015年3月20日</time>出生，<span>今年{{ age }}</span></p>
+          <div class="cat-photos">
+            <img src="../assets/img/xie-laoban.jpg" alt="蟹老板从毛毯里探出头" />
+            <img src="../assets/img/xie-laoban-yawn.jpg" alt="蟹老板在毛毯里打哈欠" />
+          </div>
+        </template>
         <div v-else class="links">
           <a v-for="item in info.links" :key="item[0]" :href="item[1]" target="_blank" rel="noopener">
             {{ item[0] }}
             <svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13" /></svg>
           </a>
         </div>
-        <router-link class="more" :to="info.route" target="_blank" rel="noopener">
+        <router-link v-if="info.route" class="more" :to="info.route" target="_blank" rel="noopener">
           {{ info.more }} <svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></svg>
         </router-link>
       </aside>
@@ -152,6 +164,7 @@
         <button
           v-for="(item, id) in areas"
           :key="id"
+          :disabled="item.disabled"
           :aria-pressed="section === id"
           @click="choose(section === id ? 'reset' : id)"
         >
@@ -176,6 +189,7 @@ import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { monitorIsDark, watchDarkScheme } from '../studio/monitorTheme'
 import { createStudio } from '../studio/scene'
+import { catAge } from '../studio/catAge'
 import { github, uiautoma } from '../studio/tabletContent.js'
 import { beijingTime, watchWeather } from '../studio/weather'
 import MonitorGallery from '../studio/MonitorGallery.vue'
@@ -194,7 +208,8 @@ const areas = {
     icon: 'M5 4h14q2 0 2 2v10q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8',
   },
   blog: {
-    label: '博客',
+    label: 'blog(开发中)',
+    disabled: true,
     title: '设计笔记',
     route: '/blog',
     more: '查看全部文章',
@@ -234,11 +249,8 @@ const areas = {
   },
   cat: {
     label: '关于我',
-    title: 'Hi, I’m MobyTang.',
-    route: '/About',
-    more: '更多关于我',
+    title: '蟹老板',
     icon: 'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 6 0 0 1 16 0',
-    intro: '朋友们叫我猫叔叔。我做交互设计、动效和前端开发，喜欢把设计稿里的想法变成可以亲手操作的体验。',
   },
 }
 const canvas = ref(null),
@@ -257,6 +269,8 @@ const info = computed(() => areas[section.value])
 const drink = ref('咖啡')
 const names = computed(() => ({
   ...Object.fromEntries(Object.entries(areas).map(([k, v]) => [k, v.label])),
+  play: '开发仓库',
+  ipad: floorLinks.ipad,
   lamp: warm.value ? '切换到霓虹' : '切换到暖光',
   bar: barOn.value ? '关闭屏幕挂灯' : '打开屏幕挂灯',
   mouse: '移动鼠标',
@@ -279,13 +293,16 @@ const interactive = computed(() => settled.value && !showCode.value)
 const terminalReady = computed(() => projected.value === 'play' && interactive.value)
 const weather = ref({ place: '深圳', status: '正在获取天气…' })
 const clock = ref(beijingTime())
+const age = ref(catAge())
 const canLocate = !!navigator.geolocation
 let studio, weatherService, minuteTimer
 function closeWeather(event) {
   if (weatherPanel.value && !weatherPanel.value.contains(event.target)) weatherPanel.value.open = false
 }
 function syncOutside() {
-  clock.value = beijingTime()
+  const now = new Date()
+  clock.value = beijingTime(now)
+  age.value = catAge(now)
   studio.setOutside({ ...clock.value, ...weather.value })
   clearTimeout(minuteTimer)
   minuteTimer = setTimeout(syncOutside, 60000 - Date.now() % 60000)
@@ -334,6 +351,7 @@ function key(e) {
     showCode.value = false
     return
   }
+  if (section.value === 'arcade' && e.key === 'Escape') return
   if (e.key === 'Escape' || e.key.toLowerCase() === 'r') choose('reset')
   if (section.value !== 'arcade' && e.key.toLowerCase() === 'l') choose('lamp')
 }
@@ -360,6 +378,7 @@ onMounted(() => {
   try {
     studio = createStudio(canvas.value, {
       initialWarm: warm.value,
+      isDisabled: (id) => areas[id]?.disabled,
       select: choose,
       point,
       terminal: terminal.value,
@@ -453,7 +472,10 @@ canvas:active {
   border-radius: 8px;
   background: #0c0d16b8;
 }
-.stick-hint b { color: #88faff; }
+.stick-hint .attack { color: #ff838e; }
+.stick-hint .skill { color: #79f8af; }
+.stick-hint .jump { color: #83bdff; }
+.stick-hint .pause { color: #ffdb66; }
 @media (pointer: coarse), (max-width: 620px), (max-height: 530px) {
   .stick-hint { display: none; }
 }
@@ -614,7 +636,7 @@ nav button,
 }
 .icon:hover,
 .mode:hover,
-nav button:hover,
+nav button:enabled:hover,
 nav button[aria-pressed='true'] {
   background: #ffffff19;
   color: var(--accent);
@@ -664,6 +686,10 @@ nav:not(:focus-within) {
 }
 nav:not(:focus-within) button {
   pointer-events: none;
+}
+nav button:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 nav button {
   height: 42px;
@@ -744,6 +770,35 @@ aside p {
   font-size: 15px;
   color: #cccede;
   line-height: 1.9;
+}
+.cat-panel {
+  max-height: 92%;
+}
+.cat-panel h1 {
+  margin-bottom: 4px;
+}
+.cat-panel p span {
+  white-space: nowrap;
+}
+.cat-photos {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 16px;
+}
+.cat-photos img {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  object-position: center 25%;
+  border-radius: 12px;
+}
+@media (max-height: 650px), (max-width: 759px) and (max-aspect-ratio: 103/100) {
+  .cat-photos {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
 }
 .links a {
   padding: 15px 0;
@@ -841,6 +896,10 @@ aside p {
     transform: none;
     max-height: 37%;
     padding: 17px 20px;
+  }
+  .cat-panel {
+    bottom: max(16px, env(safe-area-inset-bottom));
+    max-height: 40%;
   }
   h1 {
     font-size: 21px;

@@ -1,4 +1,5 @@
-import { advanceCast, arrangeAgents, beginCast, castEnd, feedback } from './skills.mjs'
+import { advanceCast, agentCost, arrangeAgents, beginCast, castEnd, feedback } from './skills.mjs'
+import { bossHazard, enrageBoss, interruptBoss, updateBoss } from './deadline.mjs'
 
 const VIEW = 384
 const FLOOR = 304
@@ -47,13 +48,16 @@ function buildLevel(run) {
   function enemy(type, x, w, h, hp, bottom) {
     run.enemies.push({
       type, x, y: bottom - h, w, h, hp, maxHp: hp, dir: -1, hit: 0,
-      origin: x, age: 0, warning: 0, reload: 1.65,
+      origin: x, age: 0, warning: 0, reload: 1.65, phase: 'patrol', timer: 0,
     })
   }
-  for (const x of [1490, 2010, 2390, 2740, 3080, 3320, 4080, 4380, 4850, 5340]) {
+  for (const x of [1490, 1630, 1730, 2010, 2160, 2270, 2390, 2590, 2740, 2910, 3080, 3320,
+    3450, 4080, 4260, 4380, 4670, 4850, 5190, 5340, 5540]) {
     enemy('bug', x, 26, 20, 3, FLOOR)
   }
-  for (const x of [1800, 2300, 2670, 3180, 4190, 4820, 5260]) enemy('bubble', x, 26, 22, 2, 281)
+  for (const x of [1800, 1900, 2080, 2300, 2520, 2670, 2830, 3180, 3390, 3980, 4190, 4300, 4820, 4980, 5260, 5460]) {
+    enemy('bubble', x, 26, 22, 2, 281)
+  }
   for (const x of [3830, 4520, 5110]) enemy('terminal', x, 28, 32, 4, FLOOR)
 }
 
@@ -61,12 +65,13 @@ export function createRun(role) {
   const run = {
     role, status: 'playing', stage: 'idea', width: WIDTH, cameraX: 0,
     time: 0, score: 0, kills: 0, ideas: 0, skillCooldown: 0, skillDuration: 8,
-    cast: null, requests: [], feedback: null, freeze: 0, agent: 0, agents: [],
+    cast: null, requests: [], feedback: null, freeze: 0, agent: 0, agents: [], helper: null,
     checkpoint: null, boss: null,
     player: {
       type: 'player', x: 48, y: FLOOR - STAND, w: 20, h: STAND, vx: 0, vy: 0, dir: 1,
       hp: 3, maxHp: 3, grounded: true, crouching: false, invulnerable: 0,
       attackTime: 0, reload: 0, coyote: 0, jumpBuffer: 0,
+      airJump: false, dash: 0, dashCooldown: 0,
     },
     platforms: [{ type: 'ground', x: 0, y: FLOOR, w: WIDTH, h: 56 }],
     items: [], enemies: [], shots: [], effects: [],
@@ -77,15 +82,17 @@ export function createRun(role) {
 
 function startBoss(run) {
   const { time, score, kills, ideas } = run
-  run.checkpoint = { time, score, kills, ideas }
+  // A retry discards active agents, so include any pre-arena cost in its saved score.
+  run.checkpoint = { time, score: run.agent ? score - agentCost : score, kills, ideas }
   run.stage = 'deadline'
   run.cameraX = ARENA
   run.enemies = []
   run.items = []
   run.shots = []
   run.boss = {
-    type: 'deadline', x: BOSS_X, y: FLOOR - 56, w: 56, h: 56, dir: -1,
-    hp: 66, maxHp: 66, hit: 0, phase: 'idle', attack: 'dash', timer: 1.6, duration: 1.6,
+    type: 'deadline', x: BOSS_X, origin: BOSS_X, y: FLOOR - 56, w: 56, h: 56, dir: -1,
+    hp: 78, maxHp: 78, hit: 0, phase: 'idle', attack: 'dash', timer: 1.6, duration: 1.6,
+    floor: FLOOR, left: ARENA, enraged: false, targetX: null, waves: 0,
   }
 }
 
@@ -124,13 +131,21 @@ function hit(run, target, damage) {
 
 function visibleTargets(run) {
   if (run.boss) return [run.boss]
+  const targets = run.enemies.filter(e => e.hp && onScreen(run, e))
+  // Keep the claws in screen order so their cables don't cross during the lift.
+  if (run.role === 'pm') return targets.sort((a, b) => center(a) - center(b))
   const p = run.player
   const distance = e => Math.hypot(center(e) - center(p), e.y + e.h / 2 - p.y - p.h / 2)
-  return run.enemies.filter(e => e.hp && onScreen(run, e)).sort((a, b) => distance(a) - distance(b))
+  return targets.sort((a, b) => distance(a) - distance(b))
 }
 
 function finishCast(run) {
-  const { targets, decision, variant } = run.cast
+  const { targets, variant, decision } = run.cast
+  const killsBefore = run.kills
+  function killFeedback(label) {
+    feedback(run, `${label} +${run.kills - killsBefore}`)
+    if (run.status === 'won') run.feedback.finisher = true
+  }
   const boss = run.boss
   run.cast = null
   run.player.invulnerable = Math.max(run.player.invulnerable, 0.35)
@@ -144,52 +159,84 @@ function finishCast(run) {
       else if (!run.freeze) {
         for (const e of targets) hit(run, e, e.hp)
       }
-      feedback(run, 'UI +1')
+      killFeedback('UI')
       break
     case 'dev':
       feedback(run, 'BUG -' + (boss ? Math.min(boss.hp, 8) : targets.length))
       for (const e of targets) hit(run, e, boss ? 8 : e.hp)
       break
-    case 'pm':
+    case 'pm': {
       if (boss) {
-        // Cancel the current attack, including an already-launched wave.
-        run.shots = run.shots.filter(shot => !shot.hostile)
-        Object.assign(boss, { x: BOSS_X, y: FLOOR - boss.h, phase: 'idle', duration: 1.6, timer: 1.6 })
+        interruptBoss(run)
         hit(run, boss, 8)
       } else {
-        if (targets[0]) hit(run, targets[0], targets[0].hp)
-        if (decision === 'reject' && targets[1]) hit(run, targets[1], targets[1].hp)
+        for (const e of targets) hit(run, e, e.hp)
       }
-      feedback(run, decision === 'accept' ? 'PRD +1' : 'REJECTED')
+      if (decision === 'accept') {
+        killFeedback('PRD')
+      } else {
+        feedback(run, 'REJECTED')
+      }
       break
+    }
   }
   run.enemies = run.enemies.filter(e => e.hp > 0)
+}
+
+export function onLedge(p) {
+  return p.grounded && p.y + p.h < FLOOR
 }
 
 function movePlayer(run, input, dt) {
   const p = run.player
   const feet = p.y + p.h
+  const dropping = input.down && input.jump && onLedge(p)
   p.coyote = p.grounded ? 0.11 : tick(p.coyote, dt)
   p.jumpBuffer = input.jump ? 0.13 : tick(p.jumpBuffer, dt)
   if (p.jumpBuffer && p.coyote) {
-    p.vy = -JUMP
+    p.vy = dropping ? 0 : -JUMP
+    p.airJump = !dropping
     p.grounded = false
     p.coyote = p.jumpBuffer = 0
+  } else if (input.jump && p.airJump) {
+    // Keep some upward momentum so two quick taps still clear the laser.
+    p.vy = -Math.hypot(JUMP, Math.min(0, p.vy))
+    p.airJump = false
+    p.jumpBuffer = 0
+    effect(run, 'airJump', p, 0.26)
   }
-  p.crouching = p.grounded && !!input.down
+  const direction = Number(!!input.right) - Number(!!input.left)
+  p.dash = tick(p.dash, dt)
+  p.dashCooldown = tick(p.dashCooldown, dt)
+  if (input.dash && direction && !input.down && !p.dashCooldown) {
+    p.dir = direction
+    p.dash = 0.16
+    p.dashCooldown = 0.46
+  }
+  p.crouching = p.grounded && !!input.down && !p.dash
   p.h = p.crouching ? 15 : STAND
-  p.vx = p.crouching ? 0 : (Number(!!input.right) - Number(!!input.left)) * SPEED
+  p.vx = p.dash ? p.dir * 420 : p.crouching ? 0 : direction * SPEED
   if (p.vx) p.dir = Math.sign(p.vx)
-  p.x = clamp(p.x + p.vx * dt, run.boss ? ARENA : 0, PLAYER_LIMIT)
+  const nextX = p.x + p.vx * dt
+  p.x = clamp(nextX, run.boss ? ARENA : 0, PLAYER_LIMIT)
+  if (nextX !== p.x) p.dash = 0
   p.vy += GRAVITY * dt
   p.y = feet - p.h + p.vy * dt
+  const ceiling = run.boss ? 82 : 48
+  if (p.y < ceiling) {
+    p.y = ceiling
+    p.vy = 0
+  }
   p.grounded = false
   // Crossing the top from above is the only solid surface of a ledge.
   for (const platform of run.platforms) {
+    // Gravity moves the feet below this surface by the next tick.
+    if (dropping && feet === platform.y) continue
     if (feet > platform.y || p.y + p.h < platform.y ||
       p.x + p.w <= platform.x || p.x >= platform.x + platform.w) continue
     p.y = platform.y - p.h
     p.grounded = true
+    p.airJump = false
     p.vy = 0
   }
   if (run.boss) return
@@ -238,27 +285,62 @@ function fire(run, agent = null) {
   })
 }
 
+function recallAgents(run) {
+  run.helper = null
+  run.agent = 0
+  run.agents = []
+  run.score -= agentCost
+  feedback(run, `TOKEN -${agentCost}`)
+}
+
 function updateAgents(run, dt) {
   run.agent = tick(run.agent, dt)
-  if (!run.agent) {
-    run.agents = []
-    feedback(run, 'TOKEN -1024')
-    return
-  }
+  if (!run.agent) return recallAgents(run)
   arrangeAgents(run, visibleTargets(run), dt)
   for (const agent of run.agents) {
-    if (!agent.target || agent.reload || run.agent <= 0.35) continue
-    fire(run, agent)
+    if (!agent.target?.hp || agent.reload || run.agent <= 0.35) continue
+    if (run.helper === 'crawler') {
+      if (agent.phase !== 'cling') continue
+      hit(run, agent.target, 1)
+    } else fire(run, agent)
     agent.reload = run.boss ? 1.5 : 0.8
     agent.fire = 0.13
   }
 }
 
 function updateEnemy(run, enemy, dt) {
-  if (enemy.type === 'terminal') {
-    enemy.dir = center(run.player) < center(enemy) ? -1 : 1
+  const p = run.player
+  const dx = center(p) - center(enemy)
+  const distance = Math.abs(dx)
+  const terminal = enemy.type === 'terminal'
+  const flying = enemy.type === 'bubble'
+  const facing = Math.sign(dx) || enemy.dir
+  enemy.age += dt
+  enemy.timer = tick(enemy.timer, dt)
+
+  if (enemy.phase === 'patrol') {
+    if (distance > (terminal ? 208 : 156)) {
+      if (terminal) return
+      const angle = enemy.age * (flying ? 2 : 1.5)
+      enemy.x = enemy.origin - Math.sin(angle) * 36
+      enemy.dir = Math.cos(angle) > 0 ? -1 : 1
+      if (flying) enemy.y = 259 + 4 * Math.sin(enemy.age * 4)
+      return
+    }
+    enemy.phase = 'alert'
+    enemy.timer = 0.32
+  }
+  if (enemy.phase === 'alert') {
+    enemy.dir = facing
+    if (enemy.timer) return
+    enemy.phase = 'chase'
+  }
+
+  if (terminal) {
+    enemy.dir = facing
     enemy.reload = tick(enemy.reload, dt)
     enemy.warning = enemy.reload <= 0.9 ? enemy.reload : 0
+    if (enemy.reload > 0.9 && distance > 134) enemy.x += facing * 32 * dt
     if (enemy.reload === 0) {
       run.shots.push({
         type: 'error', x: center(enemy) - 5, y: FLOOR - 28, w: 10, h: 8,
@@ -268,50 +350,36 @@ function updateEnemy(run, enemy, dt) {
     }
     return
   }
-  enemy.age += dt
-  const angle = enemy.age * (enemy.type === 'bug' ? 1.5 : 2)
-  enemy.x = enemy.origin - Math.sin(angle) * 36
-  enemy.dir = Math.cos(angle) > 0 ? -1 : 1
-  if (enemy.type === 'bubble') enemy.y = 259 + 4 * Math.sin(enemy.age * 4)
-}
-
-function updateBoss(run, dt) {
-  const b = run.boss
-  function enter(phase, duration) {
-    b.phase = phase
-    b.duration = b.timer = duration
+  if (enemy.phase === 'recover') {
+    if (enemy.timer) return
+    enemy.phase = 'chase'
   }
-  b.timer = tick(b.timer, dt)
-  const t = 1 - b.timer / b.duration
-  // Keep the turnaround visible so tracking shots never lose a live target.
-  const end = ARENA
-  if (b.phase === 'idle') {
-    if (!b.timer) enter('warning', 1)
-  } else if (b.phase === 'warning') {
-    if (b.attack === 'dash') b.y = FLOOR - b.h - 20 * t
-    if (b.timer) return
-    if (b.attack === 'dash') {
-      enter('dash', 0.8)
-    } else {
-      run.shots.push({
-        type: 'wave', x: center(b), y: FLOOR - 16, w: 22, h: 16,
-        vx: -294, vy: 0, hostile: true,
-      })
-      enter('recover', 1.4)
+  if (enemy.phase === 'chase') {
+    enemy.dir = facing
+    if (flying) {
+      const y = clamp(p.y + p.h - 30, 165, FLOOR - enemy.h)
+      enemy.y += clamp(y - enemy.y, -58 * dt, 58 * dt)
     }
-  } else if (b.phase === 'dash') {
-    b.x = BOSS_X + (end - BOSS_X) * t
-    if (!b.timer) enter('recover', 1.4)
-  } else {
-    if (b.attack === 'dash') {
-      // The return arc is harmless. Only the telegraphed crossing does damage.
-      const u = Math.min(1, t * 2)
-      b.x = end + (BOSS_X - end) * u
-      b.y = FLOOR - b.h - 20 * (1 - u) - 100 * Math.sin(Math.PI * u)
+    if (distance > 62) {
+      enemy.x += facing * (flying ? 64 : 54) * dt
+      return
     }
-    if (!b.timer) {
-      b.attack = b.attack === 'dash' ? 'wave' : 'dash'
-      enter('idle', b.hp > b.maxHp / 2 ? 1.35 : 0.8)
+    // Commit to the telegraphed direction so jumping over a rush is safe.
+    enemy.phase = 'windup'
+    enemy.timer = 0.22
+    enemy.dive = flying ? clamp((p.y + p.h - 25 - enemy.y) / 0.24, -180, 180) : 0
+  }
+  if (enemy.phase === 'windup') {
+    if (enemy.timer) return
+    enemy.phase = 'rush'
+    enemy.timer = 0.24
+  }
+  if (enemy.phase === 'rush') {
+    enemy.x += enemy.dir * 248 * dt
+    enemy.y = clamp(enemy.y + enemy.dive * dt, 150, FLOOR - enemy.h)
+    if (!enemy.timer) {
+      enemy.phase = 'recover'
+      enemy.timer = 0.62
     }
   }
 }
@@ -347,10 +415,13 @@ function updateShots(run, dt) {
 // One fixed simulation tick. The controller stops calling this while paused.
 export function step(run, input, dt) {
   if (run.status !== 'playing' || dt <= 0) return
-  if (input.skill && !run.cast && !run.skillCooldown) beginCast(run, visibleTargets(run))
+  if (input.skill && !run.cast && !run.skillCooldown) beginCast(run, visibleTargets(run), input.helper)
   if (run.cast) {
     advanceCast(run, input.decision, dt)
-    if (run.cast.age >= castEnd) finishCast(run)
+    if (run.cast.age >= castEnd) {
+      finishCast(run)
+      if (run.boss) enrageBoss(run)
+    }
     return
   }
   run.time += dt
@@ -366,7 +437,6 @@ export function step(run, input, dt) {
     p.reload = 0.23
     p.attackTime = 0.12
   }
-  if (run.agent) updateAgents(run, dt)
   for (const enemy of run.enemies) {
     enemy.hit = tick(enemy.hit, dt)
     if (!run.freeze && enemy.hp && onScreen(run, enemy)) updateEnemy(run, enemy, dt)
@@ -375,9 +445,13 @@ export function step(run, input, dt) {
     run.boss.hit = tick(run.boss.hit, dt)
     if (!run.freeze) updateBoss(run, dt)
   }
+  if (run.agent) updateAgents(run, dt)
   updateShots(run, dt)
+  if (run.boss) enrageBoss(run)
   run.enemies = run.enemies.filter(e => e.hp > 0)
   if (run.freeze) return
-  if (run.boss?.phase === 'dash' && overlaps(p, run.boss)) hurt(run)
+  const hazard = run.boss && bossHazard(run.boss)
+  if (hazard && overlaps(p, hazard)) hurt(run)
   if (run.enemies.some(e => overlaps(p, e))) hurt(run)
+  if (run.agent && run.status !== 'playing') recallAgents(run)
 }

@@ -1,4 +1,5 @@
-import { ShapeGeometry } from 'three'
+import { ShapeGeometry, SphereGeometry } from 'three'
+import { keyNames } from './quest/controller.mjs'
 
 const ink = '#101327'
 const paper = '#fff6da'
@@ -138,6 +139,56 @@ function paintPanel(ctx, outline, side) {
     ctx.stroke(dividers)
     ctx.lineWidth = width * 2
     ctx.stroke(edge)
+  }
+}
+
+function paintButtonSticker(ctx, label) {
+  const wide = label === 'Esc'
+  ctx.font = `900 ${wide ? 80 : 108}px Arial, sans-serif`
+  const m = ctx.measureText(label)
+  const x = 128 + (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2
+  const y = 128 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2
+  const margin = wide ? 12 : 16
+  ctx.lineJoin = 'round'
+  const outline = (radius, offset, color) => {
+    ctx.lineWidth = radius * 2
+    ctx.strokeStyle = color
+    ctx.strokeText(label, x, y + offset)
+  }
+
+  // A narrow shaded lip sits just below the clear, die-cut film.
+  outline(margin, 4, 'rgba(23, 17, 42, 0.36)')
+  const rim = ctx.createLinearGradient(110, 128 - margin - m.actualBoundingBoxAscent / 2,
+    146, y + margin)
+  rim.addColorStop(0, 'rgba(255, 255, 255, 0.86)')
+  rim.addColorStop(0.55, 'rgba(255, 255, 255, 0.42)')
+  rim.addColorStop(1, 'rgba(255, 255, 255, 0.24)')
+  outline(margin, 0, rim)
+  // Cut out the middle so the cap colour shows through between the rim and ink.
+  ctx.globalCompositeOperation = 'destination-out'
+  outline(margin - 4, 0, '#000')
+  ctx.globalCompositeOperation = 'source-over'
+  outline(margin - 4, 0, 'rgba(255, 255, 255, 0.12)')
+  ctx.fillStyle = '#fff'
+  ctx.fillText(label, x, y)
+}
+
+export function addButtonDecals(s, buttons) {
+  // Match the upper half of the domed cap. Project the lettering from above
+  // so the sphere's UV seam doesn't cut through the middle of a key.
+  const dome = new SphereGeometry(1, 28, 9, 0, Math.PI * 2, 0, Math.PI / 2)
+  const { position, uv } = dome.attributes
+  for (let i = 0; i < position.count; i++) {
+    uv.setXY(i, (1 + position.getX(i)) / 2, (1 - position.getZ(i)) / 2)
+  }
+  for (const { cap, action } of buttons) {
+    const map = s.texture(256, 256, ctx => paintButtonSticker(ctx, keyNames[action]))
+    const film = s.basic(0xffffff, 0xffffff, {
+      map, transparent: true, opacity: 0.72, depthWrite: false,
+    })
+    const decal = s.mesh(cap, dome, film, 0, 0.0883, 0)
+    decal.scale.set(0.08, 0.014, 0.08)
+    decal.raycast = () => {}
   }
 }
 

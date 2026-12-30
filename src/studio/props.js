@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { batch, color } from './kit'
 import { bookcaseAngle } from './layout'
-import { addArcadeArt } from './arcadeArt'
+import { addArcadeArt, addButtonDecals } from './arcadeArt'
 
 function arcTube(s, parent, material, points, radius) {
   const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)))
@@ -617,10 +617,10 @@ function arcade(s, finishes) {
   cyl(stick, dark, 0.048, 0.08, 0.036, 0, 0.08, 0)
   const buttons = []
   for (const [action, x, z, tint] of [
-    ['jump', 0.135, -0.004, 0xffc400],
+    ['pause', 0.135, -0.004, 0xffc400],
     ['attack', 0.342, -0.024, 0xff2435],
     ['skill', 0.135, 0.191, 0x00d768],
-    ['pause', 0.342, 0.171, 0x1474ff],
+    ['jump', 0.342, 0.171, 0x1474ff],
   ]) {
     const button = s.group(deck, x, 0.0055, z)
     button.scale.setScalar(0.73)
@@ -648,6 +648,7 @@ function arcade(s, finishes) {
     batch(s, key.cap)
     key.cap.children[0].castShadow = false
   }
+  addButtonDecals(s, buttons)
   const lever = s.group(stick, 0, 0.084, 0)
   cyl(lever, metal, 0.025, 0.025, 0.14, 0, 0.05, 0)
   s.ball(lever, red, 0.088, 0.088, 0.088, 0, 0.146, 0)

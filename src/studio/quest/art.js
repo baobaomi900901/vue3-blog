@@ -4,6 +4,7 @@ import { backdrop, cutIn, drawFeedback } from './skillArt.js'
 import { drawDesign } from './designFx.js'
 import { drawReview } from './reviewFx.js'
 import { agentColors, drawCluster } from './clusterFx.js'
+import { crown, drawRageAttack } from './deadlineFx.js'
 
 export { drawHero, drawItem }
 
@@ -439,10 +440,20 @@ function drawEnemy(ctx, enemy, time, freeze) {
   ctx.save()
   ctx.translate(round(enemy.x + w / 2), round(enemy.y))
   ctx.scale(dir, 1)
+  if (!freeze) {
+    if (enemy.phase === 'alert') alert(ctx, 0, -15)
+    if (enemy.phase === 'windup') {
+      for (const side of [-1, 1]) line(ctx, 22, h / 2, -6, 6 * side, red, 2)
+      box(ctx, 13, h / 2, 8, 2, gold)
+    }
+    if (enemy.phase === 'rush') {
+      for (let i = 0; i < 3; i++) box(ctx, -26 + i % 2 * 6, 5 + i * 5, 15, 2, i === 1 ? white : red)
+    }
+  }
   if (type === 'bug') {
     for (let i = 0; i < 4; i++) {
       const x = -11 + i * 6
-      const step = Math.floor(time * 12 + i) % 2
+      const step = Math.floor(time * (enemy.phase === 'chase' ? 22 : 12) + i) % 2
       box(ctx, x + step + 1, 14, 4, 6 - step, ink)
       box(ctx, x + step, 16, 3, 3 - step, palette.b)
     }
@@ -497,18 +508,23 @@ function dangerLane(ctx, left, w, attack, time) {
 // Deadline's bells rattle on wind-up. Its warning band occupies exactly the
 // lane the player must clear, including the gap below a high charge.
 function drawClock(ctx, boss, time, freeze, camera) {
-  const { phase, attack, hp, maxHp } = boss
-  const warning = !freeze && phase === 'warning'
-  const sprint = !freeze && phase === 'dash'
+  const { phase, attack, enraged } = boss
+  const warning = !freeze && (phase === 'warning' || phase === 'volley')
+  const sprint = !freeze && (phase === 'dash' || phase === 'return')
   const resting = phase === 'recover'
-  const dangerColor = (hp <= maxHp / 2 || warning || sprint) ? red : '#ff8d43'
+  const dangerColor = (enraged || warning || sprint) ? red : '#ff8d43'
   const rim = freeze ? frozen.a : boss.hit ? white : resting ? '#8e8cca' : dangerColor
   const bright = freeze ? white : resting ? ice : gold
   const x = round(boss.x) + 28
   const y = round(boss.y) + 30
-  if (warning) {
+  if (enraged && !freeze) {
+    drawRageAttack(ctx, boss, time)
+    crown(ctx, x, y, time, phase === 'rage')
+  }
+  if (warning && attack !== 'laser') {
     dangerLane(ctx, camera, x - camera - 24, attack, time)
-    alert(ctx, x, y - 43)
+    if (enraged && attack === 'wave') alert(ctx, x - 45, y - 77)
+    else alert(ctx, x, y - (enraged ? 61 : 43))
     if (attack === 'wave') {
       const r = 4 + round(11 * (1 - boss.timer / boss.duration))
       disc(ctx, x - 26, floor - r, r, red)
@@ -517,10 +533,11 @@ function drawClock(ctx, boss, time, freeze, camera) {
     }
   }
   if (sprint) {
+    const trail = phase === 'return' ? -1 : 1
     for (let i = -2; i <= 2; i++) {
       const len = 55 + round(18 * sin(i * 21 + 24 * time))
-      box(ctx, x + 10, y + i * 9, len, 4, '#ff474b97')
-      box(ctx, x + 10, y + i * 9, round(len * 0.7), 2, gold)
+      box(ctx, x, y + i * 9, trail * len, 4, '#ff474b97')
+      box(ctx, x, y + i * 9, trail * round(len * 0.7), 2, gold)
     }
   }
   const shake = warning ? round(sin(time * 47)) : 0
@@ -546,10 +563,10 @@ function drawClock(ctx, boss, time, freeze, camera) {
   disc(ctx, x, y, 23, rim)
   disc(ctx, x, y - 1, 21, bright)
   disc(ctx, x, y, 19, ink)
-  disc(ctx, x, y, 17, freeze ? frozen.n : warning || sprint ? '#76183e' : '#34234d')
+  disc(ctx, x, y, 17, freeze ? frozen.n : enraged ? '#580d29' : warning || sprint ? '#76183e' : '#34234d')
   dial(ctx, x, y, 16, 2, bright)
   // Clock hands spin faster as the attack charges.
-  const angle = time * (warning ? 14 : 2.4)
+  const angle = time * (warning ? 14 : enraged ? 7 : 2.4)
   line(ctx, x - 1, y - 2, -6, -8, bright, 2)
   line(ctx, x - 1, y - 2, 12 * sin(angle), -12 * cos(angle), white, 2)
   disc(ctx, x, y - 1, 3, rim)
@@ -560,21 +577,85 @@ function drawClock(ctx, boss, time, freeze, camera) {
       line(ctx, eye - 3, y, 5, 5, ice, 2)
       line(ctx, eye - 3, y + 5, 5, -5, ice, 2)
     } else {
-      const lid = warning || sprint ? 4 : 6
-      box(ctx, eye - 4, y, 8, lid, white)
-      box(ctx, eye - 4, y + 1, 4, lid - 1, freeze ? frozen.b : red)
+      const lid = warning || sprint || enraged ? 4 : 6
+      box(ctx, eye - 4, y, 8, lid, enraged ? gold : white)
+      box(ctx, eye + (phase === 'return' ? 0 : -4), y + 1, 4, lid - 1, freeze ? frozen.b : red)
       line(ctx, eye - 5 * side - 1, y, side * 9, -5, ink, 3)
       line(ctx, eye - 5 * side - 1, y - 2, side * 9, -5, rim, 2)
+      if (enraged) line(ctx, eye - 5 * side, y - 1, side * 11, -7, gold, 2)
     }
   }
-  if (warning || sprint) {
+  if (warning || sprint || enraged) {
     box(ctx, x - 6, y + 8, 12, 6, ink)
     for (let i = -5; i <= 4; i += 3) box(ctx, x + i, y + 8, 2, 3, white)
+    if (enraged) for (const side of [-1, 1]) box(ctx, x + side * 5 - 1, y + 8, 3, 6, white)
   } else {
     box(ctx, x - 5, y + 9, 10, 2, bright)
     box(ctx, x - 4, y + 11, 8, 1, ink)
   }
   if (freeze) glint(ctx, x - 19, y - 18, 5, white)
+}
+
+// Break the bells and casing first, then ignite the clock's core.
+const blasts = [
+  [0, -17, -24, 17], [0.1, 18, -18, 21], [0.2, -16, 11, 18],
+  [0.29, 13, 9, 24], [0.38, 0, -3, 45],
+]
+
+function drawDefeat(ctx, boss, progress, reduced) {
+  const x = round(boss.x + boss.w / 2)
+  const y = round(boss.y + boss.h / 2)
+  const t = reduced ? 0.32 : progress
+  if (t < 0.42) {
+    const shake = reduced ? 0 : round(sin(t * 95) * 3)
+    drawClock(ctx, { ...boss, x: boss.x + shake, phase: 'recover', enraged: false, hit: 0 }, t, 0, boss.left)
+  }
+  for (const [start, dx, dy, size] of blasts) {
+    const age = (t - start) / (size > 30 ? 0.46 : 0.26)
+    if (age < 0 || age > 1) continue
+    const cx = x + dx
+    const cy = y + dy - round(age ** 2 * size)
+    const r = round(size * Math.sin(Math.PI * Math.sqrt(age)))
+    if (!r) continue
+    disc(ctx, cx, cy, r + 4, '#ff623733')
+    for (let i = 0; i < 7; i++) {
+      const angle = turn * i / 7 + start * 13
+      const px = cx + round(cos(angle) * r * 0.64)
+      const py = cy + round(sin(angle) * r * 0.64)
+      disc(ctx, px, py, round(r * 0.5), age > 0.58 ? '#763552' : red)
+      disc(ctx, px, py, round(r * 0.35), age > 0.58 ? '#b44a49' : '#ff8e23')
+    }
+    disc(ctx, cx, cy, round(r * 0.75), age > 0.58 ? '#ff6426' : gold)
+    disc(ctx, cx, cy, round(r * 0.56), age > 0.58 ? gold : white)
+  }
+  if (t < 0.38) return
+  const age = (t - 0.38) / 0.62
+  // A pressure ring outruns the ballistic sparks and fragments.
+  if (age < 0.52) {
+    const radius = 20 + 295 * age
+    for (let i = 0; i < 96; i++) {
+      const angle = turn * i / 96
+      const size = round(5 - 8 * age)
+      box(ctx, x + radius * cos(angle), y + radius * sin(angle), size, size, gold)
+    }
+  }
+  for (let i = 0; i < 32; i++) {
+    const angle = i * turn / 32
+    const speed = 100 + i * 83 % 155
+    const dx = cos(angle) * speed
+    const dy = sin(angle) * speed - 105
+    const px = x + dx * age
+    const py = y + dy * age + 205 * age ** 2
+    if (py > floor) continue
+    if (i % 5 === 0) {
+      disc(ctx, px, py, 5, ink)
+      disc(ctx, px, py, 4, i % 2 ? gold : ice)
+      disc(ctx, px, py, 2, ink)
+    } else {
+      line(ctx, px, py, -dx * 0.06, -(dy + 410 * age) * 0.06, i % 2 ? red : gold, 2)
+      glint(ctx, px, py, 2, white)
+    }
+  }
 }
 
 function drawShot(ctx, shot, time, accent, freeze) {
@@ -585,6 +666,11 @@ function drawShot(ctx, shot, time, accent, freeze) {
   const outer = paused ? frozen.a : red
   const inner = paused ? frozen.b : gold
   if (type === 'wave') {
+    if (vx < -200) {
+      const tail = vx < -300 ? 44 : 28
+      box(ctx, x + 12, y + 7, tail, 8, outer + '78')
+      box(ctx, x + 12, y + 10, tail - 6, 2, inner)
+    }
     for (let i = 0; i < w; i += 2) {
       const height = round(h * (1 - Math.abs(9 - i) / 14))
       box(ctx, x + i, y + h - height, 2, height, outer)
@@ -616,6 +702,15 @@ function particles(ctx, effect, reduced) {
   const x = effect.x + effect.w / 2
   const y = effect.y + effect.h / 2
   const t = reduced ? 0.25 : 1 - ttl / duration
+  if (type === 'airJump') {
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 4; i++) {
+        box(ctx, x + side * (4 + 21 * t + i * 3), y + effect.h / 2 + 9 * t - i * 2,
+          side * 5, 3, i % 2 ? white : ice)
+      }
+    }
+    return
+  }
   const color = type === 'hurt' ? red : type === 'spark' ? white : gold
   const count = 8
   for (let i = 0; i < count; i++) {
@@ -627,7 +722,7 @@ function particles(ctx, effect, reduced) {
 
 // Scene and combat use separate clocks. Reduced motion removes optional
 // movement, while attack warnings and the actual collision geometry remain.
-export function drawWorld(ctx, run, reduced) {
+export function drawWorld(ctx, run, reduced, defeatProgress = null) {
   const { player: p, stage, boss, freeze, role, cast } = run
   const camera = round(run.cameraX)
   const time = reduced ? 0 : run.time
@@ -651,6 +746,7 @@ export function drawWorld(ctx, run, reduced) {
   }
   ctx.restore()
   const acting = cast?.age >= introEnd
+  const reviewing = acting && role === 'pm'
   if (cast) backdrop(ctx, run, reduced)
   if (acting && role === 'dev') drawTerminal(ctx, (cast.age - introEnd) * 1.3, reduced)
   const enemyTime = freeze ? 0 : time
@@ -659,26 +755,44 @@ export function drawWorld(ctx, run, reduced) {
   if (freeze) box(ctx, camera, 0, width, floor, '#bcbdca21')
   for (const enemy of run.enemies) {
     // The claw or editor now draws captured sprites at their animated positions.
-    if (acting && role === 'pm' && cast.targets[0] === enemy) continue
-    if (acting && role === 'designer' && cast.targets.includes(enemy)) continue
+    if (acting && (role === 'pm' || role === 'designer') && cast.targets.includes(enemy)) continue
     if (enemy.hp && visible(enemy)) drawEnemy(ctx, enemy, enemyTime, freeze)
   }
-  if (boss?.hp) drawClock(ctx, boss, enemyTime, freeze, camera)
-  for (const shot of run.shots) drawShot(ctx, shot, time, colors[role].a, freeze)
-  for (const effect of run.effects) particles(ctx, effect, reduced)
+  if (boss?.hp && !reviewing) drawClock(ctx, boss, enemyTime, freeze, camera)
+  if (defeatProgress === null) {
+    for (const shot of run.shots) drawShot(ctx, shot, time, colors[role].a, freeze)
+    for (const effect of run.effects) particles(ctx, effect, reduced)
+  }
   ctx.restore()
-  if (run.agents.length) drawCluster(ctx, run, reduced)
   const x = round(p.x + p.w / 2) - camera
   const feet = round(p.y + p.h)
   const pose = p.crouching ? 'crouch' : !p.grounded ? (p.vy < 0 ? 'jump' : 'fall') : p.vx ? 'run' : 'idle'
+  if (p.dash && !reduced) {
+    ctx.save()
+    for (let i = 3; i > 0; i--) {
+      ctx.globalAlpha = 0.5 - i * 0.12
+      drawHero(ctx, role, x - p.dir * i * 10, feet, 1, time, pose, p.dir)
+    }
+    ctx.globalAlpha = 0.85
+    for (let i = 0; i < 4; i++) {
+      box(ctx, x - p.dir * 5, feet - 5 - i * 6, -p.dir * (24 + (i % 2) * 16), 2, colors[role].a)
+    }
+    ctx.restore()
+  }
   if (p.grounded) box(ctx, x - 11, feet, 22, 2, '#111337ac')
   ctx.save()
   if (p.invulnerable && (reduced || p.invulnerable % 0.16 < 0.08)) ctx.globalAlpha = 0.58
   drawHero(ctx, run.role, x, feet, 1, time, pose, p.dir, p.attackTime > 0)
   ctx.restore()
+  if (run.agents.length) drawCluster(ctx, run, reduced)
   if (acting && role === 'designer') drawDesign(ctx, run, reduced, drawEnemy)
-  if (acting && role === 'pm') drawReview(ctx, run, reduced, drawEnemy)
+  if (reviewing) drawReview(ctx, run, reduced, boss ? drawClock : drawEnemy)
   if (cast && !acting) cutIn(ctx, run, reduced)
   if (run.feedback) drawFeedback(ctx, run, reduced)
+  if (defeatProgress !== null) {
+    box(ctx, 0, 0, width, 360, '#0d09294a')
+    ctx.translate(-camera, 0)
+    drawDefeat(ctx, boss, defeatProgress, reduced)
+  }
   ctx.restore()
 }

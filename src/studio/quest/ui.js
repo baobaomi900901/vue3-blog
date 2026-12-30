@@ -1,5 +1,8 @@
 import { drawHero, drawItem } from './art.js'
-import { roles } from './skills.mjs'
+import { onLedge } from './simulation.mjs'
+import { agentCost, roles } from './skills.mjs'
+import { drawHelperIcon } from './clusterFx.js'
+import { drawLaunch } from './rocketFx.js'
 import { hitReview } from './reviewFx.js'
 
 const ink = '#0a0c27'
@@ -11,13 +14,14 @@ const mint = '#76ffbb'
 const menus = {
   paused: { title: '游戏暂停', tint: cyan, options: ['继续', '重新选角'] },
   lost: { title: '挑战失败', tint: coral, options: ['重试', '重新选角'] },
-  won: { title: '上线成功', tint: gold, options: ['查看作品', '再玩一次', '重新选角'] },
+  won: { title: '上线成功', tint: gold, options: ['查看作品集', '再玩一次', '重新选角'] },
 }
 
 // The same bounds drive painting and pointer input on the 384 × 360 CRT.
 const portraits = roles.map((_, i) => [14 + 90 * i, 100, 86, 146])
 const start = [77, 293, 230, 50]
 const pause = [334, 5, 44, 37]
+const helpers = [[32, 101, 154, 150], [198, 101, 154, 150]]
 const option = (i) => [76, 180 + i * 51, 232, 44]
 
 export function hitUI(state, x, y) {
@@ -28,6 +32,10 @@ export function hitUI(state, x, y) {
     if (inside(start)) return 'start'
   }
   if (state.mode === 'playing' && inside(pause)) return 'pause'
+  if (state.mode === 'helper') {
+    const i = helpers.findIndex(inside)
+    return i >= 0 ? 'choice:' + i : null
+  }
   if (state.mode === 'playing' && state.run.cast?.waiting) return hitReview(x, y)
   const index = menus[state.mode]?.options.findIndex((_, i) => inside(option(i)))
   return index >= 0 ? 'choice:' + index : null
@@ -44,11 +52,12 @@ function panel(ctx, x, y, w, h, color, notch = 4) {
   rect(ctx, x + w - notch, y + notch, notch, h - notch * 2, color)
 }
 
-function text(ctx, value, x, y, size, color = paper, mono = false) {
+function text(ctx, value, x, y, size, color = paper, mono = false, maxWidth) {
   ctx.fillStyle = color
   ctx.font = mono ? `bold ${size}px Consolas, monospace` :
     `bold ${size}px "Microsoft YaHei", "PingFang SC", sans-serif`
-  ctx.fillText(value, x, y)
+  if (maxWidth) ctx.fillText(value, x, y, maxWidth)
+  else ctx.fillText(value, x, y)
 }
 
 function star(ctx, x, y, r, color) {
@@ -153,7 +162,7 @@ function titleScreen(ctx, state, time) {
   } else {
     logo(ctx, 'MOBY', 102, 22, 4, 5, false)
     logo(ctx, 'QUEST', 274, 22, 4, 5, true)
-    text(ctx, '选择职业', 192, 87, 20)
+    text(ctx, '选择身份', 192, 87, 20)
     for (const side of [-1, 1]) {
       rect(ctx, 192 + side * 60, 86, side * 56, 2, '#8f79d8')
       star(ctx, 192 + side * 58, 87, 4, gold)
@@ -182,10 +191,31 @@ function titleScreen(ctx, state, time) {
   })
   if (poster) return
   const role = roles.find(r => r.id === state.role)
-  panel(ctx, 66, 258, 26, 24, mint)
-  text(ctx, 'L', 79, 270, 20, ink, true)
-  text(ctx, role.effect, 209, 270, 19, role.tint)
+  text(ctx, role.effect, 210, 270, 19, role.tint)
+  const keyX = Math.round(210 - ctx.measureText(role.effect).width / 2) - 36
+  panel(ctx, keyX, 258, 26, 24, mint)
+  text(ctx, 'K', keyX + 13, 270, 20, ink, true)
   button(ctx, start, '开始游戏', true)
+}
+
+function helperMenu(ctx, choice) {
+  rect(ctx, 0, 0, 384, 360, '#080b29c9')
+  panel(ctx, 18, 39, 348, 285, '#484883', 9)
+  panel(ctx, 21, 42, 342, 279, '#151537', 7)
+  text(ctx, '选择 ai助手', 192, 72, 26, paper)
+  for (const side of [-1, 1]) star(ctx, 192 + side * 104, 71, 6, mint)
+  helpers.forEach(([x, y, w, h], i) => {
+    const center = x + w / 2
+    const active = choice === i
+    panel(ctx, x, y, w, h, active ? gold : '#454b80', 6)
+    panel(ctx, x + 3, y + 3, w - 6, h - 6, active ? '#373269' : '#1e2248')
+    drawHelperIcon(ctx, center, y + 47, i === 1)
+    if (active) panel(ctx, x + 8, y + 83, w - 16, 31, gold)
+    text(ctx, i ? '爬虫' : 'agent代理', center, y + 98, 21, active ? ink : paper)
+    text(ctx, i ? '飞扑抱击' : '远程射击', center, y + 130, 16, i ? gold : mint)
+  })
+  text(ctx, `助战 6 秒 · 结束扣 ${agentCost} 分`, 192, 274, 17, coral)
+  text(ctx, '← → 选择    J 确定    Esc 取消', 192, 301, 16)
 }
 
 // Show only one callout, below the floor. Wait for the actual wave before
@@ -194,20 +224,32 @@ function hint(run) {
   if (run.cast?.waiting) return ['J 采纳 / K 驳回', gold]
   if (run.cast) {
     const role = roles.find(r => r.id === run.role)
-    return [role.title, role.tint]
+    return [role.skill, role.tint]
   }
   if (run.freeze) return ['石化中，按 J 攻击', paper]
   const b = run.boss
   if (b) {
-    if (b.phase === 'dash' || (b.phase === 'warning' && b.attack === 'dash')) {
+    if (b.phase === 'rage') return ['暴怒！小心折返', coral]
+    if (b.phase === 'lock' || b.phase === 'slam') return ['锁定！移出红框', coral]
+    if (b.phase === 'impact') return ['落地重砸！', coral]
+    if (b.attack === 'laser' && (b.phase === 'warning' || b.phase === 'laser')) {
+      if (run.player.airJump) return ['再按 L 二段跳！', cyan]
+      return [run.player.grounded ? '激光！L 二段跳' : '激光！保持腾空', cyan]
+    }
+    if (b.attack === 'dash' && ['warning', 'dash', 'return'].includes(b.phase)) {
+      if (b.enraged) return ['往返冲撞！按住 ↓', coral]
       return ['冲刺！按住 ↓ 蹲下', coral]
     }
-    const wave = run.shots.find(s => s.type === 'wave' && s.x + s.w >= run.player.x)
+    const wave = run.shots.find(s => s.type === 'wave' && s.x >= run.player.x)
     // Allow up to two thirds of a second before impact, even at the far edge.
-    if (wave && wave.x - run.player.x <= -wave.vx * 2 / 3) return ['地波！按 K 跳跃', gold]
+    if (wave && wave.x - run.player.x <= -wave.vx * 2 / 3) return ['地波！按 L 跳跃', gold]
+    if (b.phase === 'volley' || (b.enraged && b.attack === 'wave' && b.phase === 'warning')) {
+      return ['三连波，逐发加速', gold]
+    }
     if (b.phase === 'warning' || wave) return ['地波预警，见波再跳', gold]
     return ['按住 J 连发', paper]
   }
+  if (onLedge(run.player)) return ['↓ + L 跳下平台', cyan]
   if (run.stage === 'debug') {
     const firing = run.enemies.some(e => e.type === 'terminal' && e.warning &&
       e.x + e.w > run.cameraX && e.x < run.cameraX + 384)
@@ -217,7 +259,8 @@ function hint(run) {
   }
   if (run.stage === 'idea') {
     if (run.player.x < 120) return ['向右移动  →', cyan]
-    if (run.player.x < 700) return ['按 K 跳跃', gold]
+    if (run.player.x < 420) return ['空中再按 L 二段跳', cyan]
+    if (run.player.x < 920) return ['双击 ← 或 → 前冲', cyan]
     return ['按住 J 连发', coral]
   }
   return ['向右前进  →', cyan]
@@ -235,23 +278,25 @@ function hud(ctx, run) {
   }
   drawItem(ctx, 'idea', 110, 8)
   ctx.restore()
-  text(ctx, String(run.score).padStart(5, '0'), 122, 24, 22, paper, true)
+  const score = String(run.score)
+  text(ctx, run.score < 0 ? score : score.padStart(5, '0'), 122, 24, 22, paper, true, 74)
   text(ctx, run.ideas, 202, 24, 21, gold, true)
   const role = roles.find(r => r.id === run.role)
   panel(ctx, 228, 9, 25, 25, skillCooldown ? '#7985af' : mint)
-  text(ctx, 'L', 241, 22, 21, ink, true)
+  text(ctx, 'K', 241, 22, 21, ink, true)
   text(ctx, skillCooldown ? Math.ceil(skillCooldown) + 's' : role.skill, 287, 21, 19, skillCooldown ? paper : mint)
   rect(ctx, 258, 34, 58, 4, '#39416d')
   rect(ctx, 258, 34, Math.round(58 * (1 - skillCooldown / run.skillDuration)), 4, mint)
-  panel(ctx, ...pause, '#30488b')
-  for (const x of [347, 359]) rect(ctx, x, 14, 6, 19, paper)
+  panel(ctx, ...pause, gold)
+  for (const x of [347, 359]) rect(ctx, x, 14, 6, 19, ink)
   if (boss) {
     panel(ctx, 10, 52, 364, 29, ink)
-    text(ctx, 'DEADLINE', 68, 67, 19, coral, true)
+    text(ctx, boss.enraged ? '暴怒 II' : 'DEADLINE', 68, 67, 19, boss.enraged ? gold : coral, !boss.enraged)
     const width = Math.ceil(239 * boss.hp / boss.maxHp)
     rect(ctx, 122, 61, 239, 12, '#4b2851')
-    rect(ctx, 122, 61, width, 12, '#ff506d')
+    rect(ctx, 122, 61, width, 12, boss.enraged ? '#ff421d' : '#ff506d')
     rect(ctx, 122, 61, width, 3, '#ffa392')
+    rect(ctx, 240, 59, 3, 16, gold)
   }
   panel(ctx, 10, 316, 364, 36, ink)
   text(ctx, stages[run.stage], 74, 334, 18)
@@ -260,25 +305,13 @@ function hud(ctx, run) {
   text(ctx, message, 252, 334, 20, color)
 }
 
-function launch(ctx, time) {
+function confetti(ctx, time) {
   const colors = [cyan, gold, mint, coral]
   for (let i = 0; i < 60; i++) {
     const x = (i * 175) % 384
     const y = Math.floor((i * i * 17 + time * (20 + i % 7 * 4)) % 360)
     rect(ctx, x, y, 4 + i % 4, 4, colors[i % 4])
   }
-  // Lift off from behind the score panel.
-  const y = 5 + Math.round(Math.max(0, 1 - time * 1.6) * 52 + Math.sin(time * 4) * 2)
-  panel(ctx, 181, y + 40, 22, 18, '#fd6652')
-  panel(ctx, 186, y + 44, 12, 17 + Math.round(Math.sin(time * 19) * 3), gold)
-  panel(ctx, 171, y + 27, 42, 20, '#f34963')
-  rect(ctx, 180, y + 38, 24, 6, '#647ada')
-  panel(ctx, 179, y + 8, 26, 31, paper)
-  rect(ctx, 200, y + 12, 5, 23, '#afcfea')
-  for (let i = 0; i < 4; i++) rect(ctx, 189 - i * 3, y + i * 3, 6 + i * 6, 3, coral)
-  panel(ctx, 184, y + 16, 16, 15, '#354581', 3)
-  panel(ctx, 187, y + 19, 10, 9, cyan, 2)
-  rect(ctx, 188, y + 20, 4, 3, paper)
 }
 
 function menu(ctx, state, time, reduced) {
@@ -286,15 +319,21 @@ function menu(ctx, state, time, reduced) {
   const won = state.mode === 'won'
   const top = won ? 66 : 54
   const bottom = option(options.length - 1)[1] + 62
-  rect(ctx, 0, 0, 384, 360, '#080b29a8')
-  if (won) launch(ctx, reduced ? 1 : time)
+  rect(ctx, 0, 0, 384, 360, won ? ink : '#080b29a8')
+  if (won) {
+    confetti(ctx, reduced ? 1 : time)
+    if (state.run.feedback?.finisher) {
+      panel(ctx, 148, 24, 88, 30, ink)
+      text(ctx, state.run.feedback.text, 192, 39, 20, gold, true)
+    }
+  }
   panel(ctx, 40, top, 304, bottom - top, tint, 10)
   panel(ctx, 43, top + 3, 298, bottom - top - 6, '#161739', 8)
   for (const side of [-1, 1]) star(ctx, 192 + side * 108, 100, 8, tint)
   text(ctx, title, 192, 102, 34, ink)
   text(ctx, title, 192, 99, 34, tint)
-  text(ctx, '本局 ' + state.run.score, 123, 147, 18)
-  text(ctx, '最高 ' + state.best, 261, 147, 18, gold)
+  text(ctx, '本局 ' + state.run.score, 123, 147, 18, paper, false, 128)
+  text(ctx, '最高 ' + state.best, 261, 147, 18, gold, false, 128)
   options.forEach((label, i) => button(ctx, option(i), label, state.choice === i))
 }
 
@@ -306,6 +345,16 @@ export function drawUI(ctx, state, time, reduced) {
     titleScreen(ctx, state, reduced || state.mode === 'attract' ? 0 : time)
   } else if (state.mode === 'playing') {
     hud(ctx, state.run)
+  } else if (state.mode === 'helper') {
+    helperMenu(ctx, state.choice)
+  } else if (state.mode === 'explosion') {
+    const fade = Math.max(0, (state.progress - 0.76) / 0.24)
+    rect(ctx, 0, 0, 384, 360, `rgba(0,0,0,${fade})`)
+  } else if (state.mode === 'blackout') {
+    rect(ctx, 0, 0, 384, 360, '#000')
+  } else if (state.mode === 'launch') {
+    skyline(ctx, 303)
+    drawLaunch(ctx, state.progress, reduced)
   } else {
     menu(ctx, state, time, reduced)
   }

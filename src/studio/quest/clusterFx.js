@@ -132,6 +132,66 @@ function robot(ctx, bot, camera, phase, time, reduced, hud) {
   }
 }
 
+const beetle = [
+  '..#......#..',
+  '...#....#...',
+  '..########..',
+  '.#whha#aaa#.',
+  '#whhaa#aabb#',
+  '#haaaa#aaab#',
+  '#bb######bb#',
+  '.##wa##aw##.',
+  '..#aa##aa#..',
+  '...######...',
+]
+
+function crawler(ctx, bot, camera, time) {
+  const p = paints[bot.id]
+  const stride = Math.floor(time * 15 + bot.id) % 2
+  const biting = bot.phase === 'cling' && bot.fire > 0
+  ctx.save()
+  ctx.translate(round(bot.x) - camera, round(bot.y) + (biting ? 2 : 0))
+  for (const side of [-1, 1]) {
+    ctx.save()
+    ctx.scale(side, 1)
+    if (bot.phase === 'fly') {
+      const y = stride ? -9 : -4
+      box(ctx, 4, y, 8, 4, p.a)
+      box(ctx, 7, y - 1, 5, 3, white)
+      box(ctx, 4, y + 3, 4, 3, p.h)
+    } else if (bot.phase === 'cling') {
+      // Pincers fold around the target on contact.
+      box(ctx, 5, 0, 4, 8, ink)
+      box(ctx, 6, 1, 2, 6, p.a)
+      box(ctx, biting ? 2 : 4, 6, biting ? 6 : 4, 2, white)
+    } else {
+      for (let i = 0; i < 3; i++) {
+        const x = 4 + i * 2
+        const y = 2 + (stride + i) % 2
+        box(ctx, x - 2, y - 1, 3, 2, ink)
+        box(ctx, x, y, 2, 4, p.a)
+      }
+    }
+    ctx.restore()
+  }
+  sprite(ctx, beetle, -6, -6, p)
+  if (biting) {
+    box(ctx, -5, 8, 10, 2, p.a)
+    box(ctx, -1, 5, 2, 8, white)
+  }
+  ctx.restore()
+}
+
+export function drawHelperIcon(ctx, x, y, isCrawler) {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.scale(3, 3)
+  const bot = { x: 0, y: 0, id: isCrawler ? 2 : 1, phase: 'fly' }
+  if (isCrawler) crawler(ctx, bot, 0, 0)
+  else robot(ctx, bot, 0, 1, 0, true, 0)
+  ctx.restore()
+}
+
 function lock(ctx, bot, camera, time, first) {
   const { target: t, id } = bot
   const dx = t.x + t.w / 2 - bot.x
@@ -165,6 +225,12 @@ export function drawCluster(ctx, run, reduced) {
   ctx.beginPath()
   ctx.rect(0, hud, 384, 304 - hud)
   ctx.clip()
+  if (run.helper === 'crawler') {
+    ctx.globalAlpha *= unit(agent / 0.35)
+    for (const bot of agents) crawler(ctx, bot, camera, time)
+    ctx.restore()
+    return
+  }
   if (cast && cast.age < castEnd) {
     deploy(ctx, round(agents[1].x) - camera, round(min(...agents.map(b => b.y))), cast.age, reduced)
   }

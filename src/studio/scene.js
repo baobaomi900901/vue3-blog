@@ -21,7 +21,7 @@ const views = {
   blog: [[-4.88, 2.57, -0.93], [1.79, 0.68, 10.65], 3.4],
 }
 
-export function createStudio(canvas, { initialWarm = true, select, point, hover, screen, terminal, projection, floorMenu, showPanel, showDeck, showQuest, failed }) {
+export function createStudio(canvas, { initialWarm = true, isDisabled, select, point, hover, screen, terminal, projection, floorMenu, showPanel, showDeck, showQuest, failed }) {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   let darkMonitor = false
   const scene = new T.Scene()
@@ -107,7 +107,7 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
   const labelAt = (action) => {
     if (hovered === action) return
     hovered = action
-    canvas.style.cursor = action ? 'pointer' : 'grab'
+    canvas.style.cursor = action && !isDisabled(action) ? 'pointer' : 'grab'
     menu.highlight(action?.floor)
     hover(action?.floor || action === 'catHead' || (action === 'cat' && active === 'cat') ? null : action)
   }
@@ -225,8 +225,10 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     lift = view.rise
     applyLens(view.fov)
   }
-  const maxPixels = effects?.type === T.HalfFloatType ? 2450000 : 3200000
-  const minPixels = 1050000
+  // Keep camera motion sharp without forcing the lowest adaptive quality.
+  const maxPixels = effects?.type === T.HalfFloatType ? 2560 * 1440 : 4096000
+  const motionPixels = 1920 * 1080
+  const minPixels = 1600 * 900
   let fullRatio, settleTimer, interactive = false
   let budget = maxPixels, samples = 0, elapsed = 0, stable = 0
   function updateResolution(now) {
@@ -237,7 +239,7 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
       settleTimer = setTimeout(() => {
         interactive = false
         requestFrame()
-      }, 400)
+      }, 220)
     }
     // Sample only consecutive animation frames. Recover more slowly to avoid oscillation.
     const interval = now - last
@@ -245,7 +247,7 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
       elapsed += interval
       if (++samples === 16) {
         const average = elapsed / samples
-        stable = average < 35 ? stable + 1 : 0
+        stable = average < 41 ? stable + 1 : 0
         if (average > 47) budget = Math.max(minPixels, budget * 0.75)
         if (stable >= 8) {
           budget = Math.min(maxPixels, budget * 1.15)
@@ -254,7 +256,7 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
         samples = elapsed = 0
       }
     }
-    const limit = interactive ? minPixels : budget
+    const limit = interactive ? Math.min(budget, motionPixels) : budget
     const ratio = Math.min(fullRatio, Math.sqrt(limit / (width * height)))
     if (drawn && canvas.width === Math.floor(width * ratio) && canvas.height === Math.floor(height * ratio)) return
     renderer.setDrawingBufferSize(width, height, ratio)
@@ -265,7 +267,8 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
     width = canvas.clientWidth || 1
     height = canvas.clientHeight || 1
     narrow = width < 760 && width / height <= 1.03
-    fullRatio = Math.min(devicePixelRatio, 1.8, Math.sqrt(maxPixels / (width * height)))
+    // Slightly supersample 1× displays. The adaptive budget still caps large canvases.
+    fullRatio = T.MathUtils.clamp(devicePixelRatio, 1.2, 2)
     samples = elapsed = stable = 0
     camera.aspect = width / height
     camera.clearViewOffset()
@@ -381,6 +384,10 @@ export function createStudio(canvas, { initialWarm = true, select, point, hover,
       return
     }
     const action = pick(e)
+    if (isDisabled(action)) {
+      if (e.pointerType === 'mouse') move(e)
+      return
+    }
     if (action === 'mouse') {
       desktopMouse.nudge()
       requestFrame()

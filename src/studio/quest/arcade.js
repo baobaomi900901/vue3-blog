@@ -12,11 +12,12 @@ export function createArcade({ crt, lever, buttons }, { reduced, select, request
   let clock = 0
   const quest = createQuest({
     portfolio: () => select('work'),
-    change({ mode, role, choice, run }) {
+    exit: () => select('reset'),
+    change({ mode, role, choice, run, cinematic }) {
       dirty = true
       clock = 0
       const review = mode === 'playing' && run?.cast?.waiting ? run.cast.brief : null
-      showQuest({ mode, role, choice, score: run?.score, review })
+      showQuest({ mode, role, choice, score: run?.score, review, cinematic })
     },
     controls(held) {
       joystick.input(held)
@@ -36,13 +37,14 @@ export function createArcade({ crt, lever, buttons }, { reduced, select, request
     }
     const stick = project(lever.parent, 0.23)
     const caps = Object.fromEntries(buttons.map(({ action, button }) => [action, project(button, 0.09)]))
-    showDeck({ stick, caps, pitch: caps.attack.x - caps.jump.x })
+    showDeck({ stick, caps, pitch: caps.attack.x - caps.pause.x })
   }
 
   function paint() {
     const { state } = quest
     ctx.save()
-    if (state.run) drawWorld(ctx, state.run, reduced)
+    if (state.mode === 'explosion') drawWorld(ctx, state.run, reduced, state.progress)
+    else if (state.run && !state.cinematic && state.mode !== 'won') drawWorld(ctx, state.run, reduced)
     drawUI(ctx, state, clock, reduced)
     ctx.restore()
     map.needsUpdate = true

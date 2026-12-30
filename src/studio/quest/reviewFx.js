@@ -6,8 +6,8 @@ const { a: gold, b: amber, d: shade, h: shine, n: steel, v: silver } = colors.pm
 const mint = '#76ffbb'
 const coral = '#ff798b'
 const choices = [
-  { action: 'accept', key: 'J', label: 'TRUE', x: 68, face: mint, edge: '#269789' },
-  { action: 'reject', key: 'K', label: 'FALSE', x: 198, face: coral, edge: '#b82f62' },
+  { action: 'accept', key: 'J', label: 'TRUE', x: 68, cap: coral },
+  { action: 'reject', key: 'K', label: 'FALSE', x: 198, cap: mint },
 ]
 const buttonY = 144
 const buttonW = 118
@@ -47,18 +47,18 @@ function card(ctx, brief, decision) {
   }
   label(ctx, '需求是否合理？', 196, 100, 18, ink)
   label(ctx, brief, 192, 129, 20, white)
-  for (const { action, key, label: title, x, face, edge } of choices) {
+  for (const { action, key, label: title, x, cap } of choices) {
     const y = buttonY + (decision === action ? 3 : 0)
-    slab(ctx, x, buttonY, buttonW, buttonH, edge, 5)
-    slab(ctx, x, y, buttonW, buttonH - 4, face, 5)
-    box(ctx, x + 5, y, buttonW - 10, 2, white)
-    slab(ctx, x + 9, y + 6, 25, 25, ink)
-    label(ctx, key, x + 22, y + 19, 20, white, true)
-    label(ctx, title, x + 75, y + 19, 22, ink, true)
+    slab(ctx, x, buttonY, buttonW, buttonH, ink, 5)
+    slab(ctx, x, y, buttonW, buttonH - 4, '#454879', 5)
+    box(ctx, x + 5, y, buttonW - 10, 2, '#858bb9')
+    slab(ctx, x + 9, y + 6, 25, 25, cap)
+    label(ctx, key, x + 22, y + 19, 20, ink, true)
+    label(ctx, title, x + 75, y + 19, 22, white, true)
   }
 }
 
-// A folded request sheet stands in for an empty lane or an unliftable boss.
+// A folded request sheet stands in for an empty lane.
 const sheet = [
   '#########...',
   '#wwwwwwwb#..',
@@ -77,7 +77,7 @@ const sheet = [
   '############',
 ]
 
-function claw(ctx, x, y, gap) {
+function claw(ctx, x, y, gap, scale) {
   ctx.save()
   ctx.translate(x, y)
   // Telescoping cable, twin articulated pincers and a striped motor housing.
@@ -88,6 +88,7 @@ function claw(ctx, x, y, gap) {
     box(ctx, -7, i, 14, 3, ink)
     box(ctx, -6, i, 6, 1, shine)
   }
+  ctx.scale(scale, scale)
   for (const side of [-1, 1]) {
     ctx.save()
     ctx.scale(side, 1)
@@ -148,60 +149,68 @@ function stamp(ctx, age, reduced) {
 }
 
 export function drawReview(ctx, run, reduced, drawEnemy) {
-  const { age, targets: [first, next], brief, decision } = run.cast
+  const { age, targets, brief, decision } = run.cast
   if (age < introEnd || age >= castEnd) return
   const camera = round(run.cameraX)
-  const enemy = first && first.type !== 'deadline' ? first : null
-  const thrownAt = next || (enemy ? null : first)
-  const startX = first ? first.x + first.w / 2 - camera : 192
-  const startY = first ? first.y + first.h / 2 : 275
-  const endX = thrownAt ? thrownAt.x + thrownAt.w / 2 - camera : 416
-  const endY = thrownAt ? thrownAt.y + thrownAt.h / 2 : 288
+  const count = targets.length || 1
+  const spacing = Math.min(96, 384 / count)
+  const boss = run.boss
 
   // All motion uses cast time so an arbitrarily long review stays on one frame.
   const drop = reduced ? 1 : progress(age, introEnd, 0.64)
   const grip = reduced ? 1 : progress(age, 0.64, 0.72)
   const lift = reduced ? 1 : progress(age, 0.72, 0.94)
-  const x = round(startX + (192 - startX) * lift)
-  const y = round(startY + (252 - startY) * lift)
+  const scale = 1 - (1 - Math.min(1, spacing / 68)) * lift
   const accept = decision === 'accept'
   const reject = decision === 'reject'
   const squeeze = accept ? (reduced ? 1 : progress(age, 0.98, 1.12)) : 0
   const release = accept ? 1.18 : 1.08
   const retreat = reduced || !decision ? 0 : progress(age, release, castEnd)
-  const flight = reject && !reduced ? progress(age, 1.1, 1.36) : 0
-  const gap = round((enemy ? enemy.w / 2 : 12) * (1 - squeeze) + 17 * (1 - grip) + 32 * retreat)
+  // Deadline survives the grip and lands back at its starting position.
+  const flight = reject || (boss && accept) ? (reduced ? 1 : progress(age, release, 1.36)) : 0
+  const crush = boss ? squeeze * 0.4 * (1 - flight) : squeeze
   ctx.save()
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.beginPath()
-  const top = run.boss ? 81 : 47
+  const top = boss ? 81 : 47
   ctx.rect(0, top, 384, 304 - top)
   ctx.clip()
-  if (squeeze < 1 && flight < 1) {
-    const px = round(x + (endX - x) * flight)
-    const py = round(y + (endY - y) * flight - 36 * sin(PI * flight))
-    ctx.save()
-    if (flight) {
-      for (let i = 0; i < 5; i++) {
-        box(ctx, px, py + i * 5 - 11, -Math.sign(endX - x) * (42 - (i % 2) * 16), 3, '#ff798b98')
+  for (let i = 0; i < count; i++) {
+    const enemy = targets[i]
+    const startX = enemy ? enemy.x + enemy.w / 2 - camera : 192
+    const startY = enemy ? enemy.y + enemy.h / 2 : 275
+    const slot = 192 + (i - (count - 1) / 2) * spacing
+    const x = round(startX + (slot - startX) * lift)
+    const y = round(startY + (252 - startY) * lift)
+    const gap = round((enemy ? enemy.w / 2 : 12) * (1 - crush) + 17 * (1 - grip) + 32 * retreat)
+    if (boss || (squeeze < 1 && flight < 1)) {
+      const side = slot < 192 ? -1 : 1
+      const endX = boss ? boss.origin + boss.w / 2 - camera : 192 + side * 224
+      const endY = boss ? 304 - boss.h / 2 : 288
+      const px = round(x + (endX - x) * flight)
+      const py = round(y + (endY - y) * flight - 36 * sin(PI * flight))
+      ctx.save()
+      ctx.translate(px, py)
+      if (flight > 0 && flight < 1) {
+        for (let j = 0; j < 5; j++) {
+          box(ctx, 0, j * 5 - 11, -side * (42 - (j % 2) * 16), 3, '#ff798b98')
+        }
+        if (!boss) ctx.rotate(flight * side * 2 * PI)
       }
+      ctx.scale(scale * (1 - 0.9 * crush), scale * (1 + 0.25 * crush))
+      if (enemy) {
+        const held = { ...enemy, x: -enemy.w / 2, y: -enemy.h / 2, phase: 'idle', warning: 0, hit: 0 }
+        drawEnemy(ctx, held, reduced ? 0 : run.time, false, 0)
+      } else {
+        ctx.scale(2, 2)
+        sprite(ctx, sheet, -6, -7, colors.pm)
+      }
+      ctx.restore()
     }
-    ctx.translate(px, py)
-    if (flight) ctx.rotate(flight * Math.sign(endX - x) * 2 * PI)
-    if (squeeze) ctx.scale(1 - 0.9 * squeeze, 1 + 0.25 * squeeze)
-    if (enemy) {
-      ctx.translate(-px, -py)
-      drawEnemy(ctx, { ...enemy, x: px - enemy.w / 2, y: py - enemy.h / 2, warning: 0 }, reduced ? 0 : run.time, false)
-    } else {
-      ctx.scale(2, 2)
-      sprite(ctx, sheet, -6, -7, colors.pm)
-    }
-    ctx.restore()
+    claw(ctx, x, round(y * drop * drop - 270 * retreat * retreat), gap, scale)
+    if (squeeze === 1) burst(ctx, x, y, reduced ? 0.35 : progress(age, 1.12, castEnd), mint)
   }
-  claw(ctx, x, round(y * drop * drop - 270 * retreat * retreat), gap)
-  if (squeeze === 1) burst(ctx, x, y, reduced ? 0.35 : progress(age, 1.12, castEnd), mint)
-  if (flight === 1 && thrownAt) burst(ctx, endX, endY, progress(age, 1.36, castEnd), coral)
   if (age >= 0.84 && (!decision || (!reduced && age < 1.08))) {
     ctx.save()
     if (!reduced) ctx.globalAlpha *= progress(age, 0.84, reviewAt) * (1 - progress(age, 1.02, 1.08))
